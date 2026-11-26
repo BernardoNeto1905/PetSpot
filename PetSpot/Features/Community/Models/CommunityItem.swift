@@ -6,238 +6,288 @@
 //
 
 import Foundation
-import FirebaseAuth
 import FirebaseFirestore
 
-enum CommunityService {
+// MARK: - Tipo de publicação
 
-    private static let db = Firestore.firestore()
+enum CommunityItemType: String, CaseIterable, Identifiable {
+    case post
+    case alert
+    case meetup
 
-    // MARK: - Coleção
+    var id: String { rawValue }
 
-    private static var itemsCollection: CollectionReference {
-        db.collection("communityItems")
-    }
-
-    // MARK: - Criar publicação ou alerta
-
-    @discardableResult
-    static func addItem(_ newItem: CommunityItem) async throws -> CommunityItem {
-
-        guard let user = Auth.auth().currentUser else {
-            throw CommunityServiceError.notAuthenticated
-        }
-
-        try validateItem(newItem)
-
-        let document = itemsCollection.document()
-
-        var item = newItem
-        item.id = document.documentID
-        item.authorId = user.uid
-        item.createdAt = Date()
-        item.likesCount = 0
-        item.commentsCount = 0
-        item.isResolved = false
-
-        try await document.setData(item.firestoreData)
-
-        return item
-    }
-
-    // MARK: - Carregar publicações
-
-    static func fetchItems() async throws -> [CommunityItem] {
-
-        guard Auth.auth().currentUser != nil else {
-            throw CommunityServiceError.notAuthenticated
-        }
-
-        let snapshot = try await itemsCollection
-            .order(by: "createdAt", descending: true)
-            .getDocuments()
-
-        return snapshot.documents.compactMap { document in
-            CommunityItem(
-                id: document.documentID,
-                data: document.data()
-            )
-        }
-    }
-
-    // MARK: - Ouvir alterações em tempo real
-
-    @discardableResult
-    static func listenToItems(
-        onUpdate: @escaping (Result<[CommunityItem], Error>) -> Void
-    ) -> ListenerRegistration {
-
-        itemsCollection
-            .order(by: "createdAt", descending: true)
-            .addSnapshotListener { snapshot, error in
-
-                if let error {
-                    DispatchQueue.main.async {
-                        onUpdate(.failure(error))
-                    }
-                    return
-                }
-
-                guard let documents = snapshot?.documents else {
-                    DispatchQueue.main.async {
-                        onUpdate(.success([]))
-                    }
-                    return
-                }
-
-                let items = documents.compactMap { document in
-                    CommunityItem(
-                        id: document.documentID,
-                        data: document.data()
-                    )
-                }
-
-                DispatchQueue.main.async {
-                    onUpdate(.success(items))
-                }
-            }
-    }
-
-    // MARK: - Atualizar publicação
-
-    static func updateItem(_ item: CommunityItem) async throws {
-
-        guard let user = Auth.auth().currentUser else {
-            throw CommunityServiceError.notAuthenticated
-        }
-
-        try validateItem(item)
-
-        let document = itemsCollection.document(item.id)
-
-        let snapshot = try await document.getDocument()
-
-        guard
-            let data = snapshot.data(),
-            let authorId = data["authorId"] as? String
-        else {
-            throw CommunityServiceError.itemNotFound
-        }
-
-        guard authorId == user.uid else {
-            throw CommunityServiceError.unauthorized
-        }
-
-        try await document.setData(item.firestoreData)
-    }
-
-    // MARK: - Apagar publicação
-
-    static func deleteItem(_ item: CommunityItem) async throws {
-
-        guard let user = Auth.auth().currentUser else {
-            throw CommunityServiceError.notAuthenticated
-        }
-
-        let document = itemsCollection.document(item.id)
-
-        let snapshot = try await document.getDocument()
-
-        guard
-            let data = snapshot.data(),
-            let authorId = data["authorId"] as? String
-        else {
-            throw CommunityServiceError.itemNotFound
-        }
-
-        guard authorId == user.uid else {
-            throw CommunityServiceError.unauthorized
-        }
-
-        try await document.delete()
-    }
-
-    // MARK: - Validação
-
-    private static func validateItem(
-        _ item: CommunityItem
-    ) throws {
-
-        if item.type == .post {
-            let content = item.content.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            )
-
-            guard !content.isEmpty else {
-                throw CommunityServiceError.emptyContent
-            }
-        }
-
-        if item.type == .alert {
-
-            guard item.category == .lostPets else {
-                throw CommunityServiceError.invalidAlertCategory
-            }
-
-            let petName = item.petName?.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            ) ?? ""
-
-            let description = item.petDescription?.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            ) ?? ""
-
-            let location = item.location?.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            ) ?? ""
-
-            let contact = item.contact?.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            ) ?? ""
-
-            guard
-                !petName.isEmpty,
-                !description.isEmpty,
-                !location.isEmpty,
-                !contact.isEmpty
-            else {
-                throw CommunityServiceError.missingAlertInformation
-            }
+    var title: String {
+        switch self {
+        case .post: return "Publicação"
+        case .alert: return "Aviso"
+        case .meetup: return "Encontro"
         }
     }
 }
 
-// MARK: - Erros
+// MARK: - Categoria
 
-enum CommunityServiceError: LocalizedError {
+enum CommunityCategory: String, CaseIterable, Identifiable {
+    case general = "Geral"
+    case lostPets = "Pets Perdidos"
+    case meetups = "Encontros"
+    case tips = "Dicas"
 
-    case notAuthenticated
-    case unauthorized
-    case itemNotFound
-    case emptyContent
-    case invalidAlertCategory
-    case missingAlertInformation
+    var id: String { rawValue }
+}
 
-    var errorDescription: String? {
+// MARK: - Tipo de alerta
+
+enum CommunityAlertType: String, CaseIterable, Identifiable {
+    case lost
+    case found
+
+    var id: String { rawValue }
+
+    var title: String {
         switch self {
-
-        case .notAuthenticated:
-            return "Não existe nenhum utilizador autenticado."
-
-        case .unauthorized:
-            return "Não tens autorização para alterar esta publicação."
-
-        case .itemNotFound:
-            return "A publicação não foi encontrada."
-
-        case .emptyContent:
-            return "Escreve uma mensagem antes de publicar."
-
-        case .invalidAlertCategory:
-            return "Os alertas têm de pertencer à categoria Pets Perdidos."
-
-        case .missingAlertInformation:
-            return "Preenche o nome do animal, a descrição, a localização e o contacto."
+        case .lost: return "Animal perdido"
+        case .found: return "Animal encontrado"
         }
+    }
+}
+
+// MARK: - Estado do encontro
+
+enum CommunityMeetupStatus: String, CaseIterable {
+    case open
+    case full
+    case cancelled
+}
+
+// MARK: - Estado da participação
+
+enum MeetupParticipationStatus: String, CaseIterable {
+    case confirmed
+    case maybe
+}
+
+// MARK: - Modelo principal
+
+struct CommunityItem: Identifiable, Equatable {
+
+    var id: String
+
+    var type: CommunityItemType
+    var category: CommunityCategory
+
+    // Autor
+    var authorId: String
+    var authorName: String
+
+    // Conteúdo
+    var content: String
+    var title: String?
+    var imageURL: String?
+    var imageURLs: [String]
+
+    // Animal
+    var petID: String?
+    var petName: String?
+    var petType: String?
+    var petDescription: String?
+
+    // Avisos
+    var alertType: CommunityAlertType?
+    var location: String?
+    var latitude: Double?
+    var longitude: Double?
+    var lastSeenDate: Date?
+    var contact: String?
+    var isResolved: Bool
+
+    // Encontros
+    var meetupDate: Date?
+    var acceptedSpecies: [String]
+    var maxParticipants: Int?
+    var meetupStatus: CommunityMeetupStatus
+    var participantsCount: Int
+
+    // Interações
+    var likesCount: Int
+    var commentsCount: Int
+
+    // Data
+    var createdAt: Date
+
+    init(
+        id: String = UUID().uuidString,
+        type: CommunityItemType,
+        category: CommunityCategory,
+        authorId: String,
+        authorName: String,
+        content: String,
+        title: String? = nil,
+        imageURL: String? = nil,
+        imageURLs: [String] = [],
+        petID: String? = nil,
+        petName: String? = nil,
+        petType: String? = nil,
+        petDescription: String? = nil,
+        alertType: CommunityAlertType? = nil,
+        location: String? = nil,
+        latitude: Double? = nil,
+        longitude: Double? = nil,
+        lastSeenDate: Date? = nil,
+        contact: String? = nil,
+        isResolved: Bool = false,
+        meetupDate: Date? = nil,
+        acceptedSpecies: [String] = [],
+        maxParticipants: Int? = nil,
+        meetupStatus: CommunityMeetupStatus = .open,
+        participantsCount: Int = 0,
+        likesCount: Int = 0,
+        commentsCount: Int = 0,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.type = type
+        self.category = category
+        self.authorId = authorId
+        self.authorName = authorName
+        self.content = content
+        self.title = title
+        self.imageURL = imageURL
+        self.imageURLs = imageURLs
+        self.petID = petID
+        self.petName = petName
+        self.petType = petType
+        self.petDescription = petDescription
+        self.alertType = alertType
+        self.location = location
+        self.latitude = latitude
+        self.longitude = longitude
+        self.lastSeenDate = lastSeenDate
+        self.contact = contact
+        self.isResolved = isResolved
+        self.meetupDate = meetupDate
+        self.acceptedSpecies = acceptedSpecies
+        self.maxParticipants = maxParticipants
+        self.meetupStatus = meetupStatus
+        self.participantsCount = participantsCount
+        self.likesCount = likesCount
+        self.commentsCount = commentsCount
+        self.createdAt = createdAt
+    }
+
+    // MARK: - Firestore para modelo
+
+    init?(id: String, data: [String: Any]) {
+
+        guard
+            let typeString = data["type"] as? String,
+            let type = CommunityItemType(rawValue: typeString),
+            let categoryString = data["category"] as? String,
+            let category = CommunityCategory(rawValue: categoryString),
+            let authorId = data["authorId"] as? String,
+            let authorName = data["authorName"] as? String,
+            let content = data["content"] as? String
+        else {
+            return nil
+        }
+
+        self.id = id
+        self.type = type
+        self.category = category
+        self.authorId = authorId
+        self.authorName = authorName
+        self.content = content
+
+        self.title = data["title"] as? String
+        self.imageURL = data["imageURL"] as? String
+        self.imageURLs = data["imageURLs"] as? [String] ?? []
+
+        self.petID = data["petID"] as? String
+        self.petName = data["petName"] as? String
+        self.petType = data["petType"] as? String
+        self.petDescription = data["petDescription"] as? String
+
+        if let value = data["alertType"] as? String {
+            self.alertType = CommunityAlertType(rawValue: value)
+        } else {
+            self.alertType = nil
+        }
+
+        self.location = data["location"] as? String
+        self.latitude = data["latitude"] as? Double
+        self.longitude = data["longitude"] as? Double
+        self.lastSeenDate = (data["lastSeenDate"] as? Timestamp)?.dateValue()
+            ?? (data["lastSeenDate"] as? Date)
+        self.contact = data["contact"] as? String
+        self.isResolved = data["isResolved"] as? Bool ?? false
+
+        self.meetupDate = (data["meetupDate"] as? Timestamp)?.dateValue()
+            ?? (data["meetupDate"] as? Date)
+
+        self.acceptedSpecies = data["acceptedSpecies"] as? [String] ?? []
+        self.maxParticipants = data["maxParticipants"] as? Int
+
+        if let status = data["meetupStatus"] as? String {
+            self.meetupStatus = CommunityMeetupStatus(rawValue: status) ?? .open
+        } else {
+            self.meetupStatus = .open
+        }
+
+        self.participantsCount = data["participantsCount"] as? Int ?? 0
+        self.likesCount = data["likesCount"] as? Int ?? 0
+        self.commentsCount = data["commentsCount"] as? Int ?? 0
+
+        self.createdAt = (data["createdAt"] as? Timestamp)?.dateValue()
+            ?? (data["createdAt"] as? Date)
+            ?? Date()
+    }
+
+    // MARK: - Modelo para Firestore
+
+    var firestoreData: [String: Any] {
+        [
+            "id": id,
+            "type": type.rawValue,
+            "category": category.rawValue,
+            "authorId": authorId,
+            "authorName": authorName,
+            "content": content,
+            "title": title as Any? ?? NSNull(),
+            "imageURL": imageURL as Any? ?? NSNull(),
+            "imageURLs": imageURLs,
+            "petID": petID as Any? ?? NSNull(),
+            "petName": petName as Any? ?? NSNull(),
+            "petType": petType as Any? ?? NSNull(),
+            "petDescription": petDescription as Any? ?? NSNull(),
+            "alertType": alertType?.rawValue as Any? ?? NSNull(),
+            "location": location as Any? ?? NSNull(),
+            "latitude": latitude as Any? ?? NSNull(),
+            "longitude": longitude as Any? ?? NSNull(),
+            "lastSeenDate": lastSeenDate as Any? ?? NSNull(),
+            "contact": contact as Any? ?? NSNull(),
+            "isResolved": isResolved,
+            "meetupDate": meetupDate as Any? ?? NSNull(),
+            "acceptedSpecies": acceptedSpecies,
+            "maxParticipants": maxParticipants as Any? ?? NSNull(),
+            "meetupStatus": meetupStatus.rawValue,
+            "participantsCount": participantsCount,
+            "likesCount": likesCount,
+            "commentsCount": commentsCount,
+            "createdAt": createdAt
+        ]
+    }
+    
+    // MARK: - Expiração do meetup
+
+    var isMeetupExpired: Bool {
+        guard type == .meetup,
+              let meetupDate else {
+            return false
+        }
+
+        let expirationDate = meetupDate.addingTimeInterval(24 * 60 * 60)
+
+        return Date() >= expirationDate
     }
 }

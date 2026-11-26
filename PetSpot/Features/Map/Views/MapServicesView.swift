@@ -1,3 +1,4 @@
+
 //
 //  MapServicesView.swift
 //  PetSpot
@@ -7,6 +8,7 @@
 
 import SwiftUI
 import MapKit
+import UIKit
 
 struct MapServicesView: View {
 
@@ -16,6 +18,7 @@ struct MapServicesView: View {
     @State private var selectedFilter: ServiceFilter = .all
     @State private var selectedSpot: PetSpotElement? = nil
     @State private var centerTrigger = false
+    @State private var showingDirections = false
 
     enum ViewMode {
         case map
@@ -31,48 +34,77 @@ struct MapServicesView: View {
         var id: String { self.rawValue }
     }
 
-    // Filtrar os serviços com base nas categorias selecionadas
+    // MARK: - Filtrar serviços
+
     var filteredSpots: [PetSpotElement] {
+
         let spots = viewModel.petSpots
 
         switch selectedFilter {
+
         case .all:
             return spots
+
         case .park:
             return spots.filter {
                 let cat = $0.category.lowercased()
-                return cat.contains("parque") || cat.contains("park") || cat.contains("dog_park")
+                return cat.contains("parque") ||
+                    cat.contains("park") ||
+                    cat.contains("dog_park")
             }
+
         case .vet:
             return spots.filter {
                 let cat = $0.category.lowercased()
-                return cat.contains("vet") || cat.contains("veterinary")
+                return cat.contains("vet") ||
+                    cat.contains("veterinary")
             }
+
         case .shop:
             return spots.filter {
                 let cat = $0.category.lowercased()
-                return cat.contains("loja") || cat.contains("shop") || cat.contains("pet") || cat.contains("grooming")
+                return cat.contains("loja") ||
+                    cat.contains("shop") ||
+                    cat.contains("pet") ||
+                    cat.contains("grooming")
             }
         }
     }
 
+    // MARK: - View
+
     var body: some View {
+
         ZStack(alignment: .top) {
-            
-            // 1. Conteúdo de Fundo (Mapa ou Lista a ocupar o ecrã todo)
+
             Group {
+
                 switch viewMode {
+
                 case .map:
-                    ContentView(viewModel: viewModel, spots: filteredSpots, selectedSpot: $selectedSpot, centerTrigger: $centerTrigger)
-                        .ignoresSafeArea()
+
+                    ContentView(
+                        viewModel: viewModel,
+                        spots: filteredSpots,
+                        selectedSpot: $selectedSpot,
+                        centerTrigger: $centerTrigger
+                    )
+                    .ignoresSafeArea()
+
                 case .list:
-                    ServiceListView(viewModel: viewModel, spots: filteredSpots)
-                        .padding(.top, 110) // Espaço para não ficar por baixo dos filtros flutuantes
+
+                    ServiceListView(
+                        viewModel: viewModel,
+                        spots: filteredSpots
+                    )
+                    .padding(.top, 110)
                 }
             }
 
-            // Indicador de carregamento global
+            // Indicador de carregamento
+
             if viewModel.isLoading {
+
                 ProgressView("A carregar serviços...")
                     .padding()
                     .background(.ultraThinMaterial)
@@ -80,16 +112,21 @@ struct MapServicesView: View {
                     .padding(.top, 150)
             }
 
-            // 2. Elementos Flutuantes do Topo (Filtros e Seletor)
+            // Filtros e controlos superiores
+
             VStack(spacing: 0) {
+
                 filterScrollView
+
                 headerControlsView
                     .padding(.top, 10)
             }
             .background(
-                // Gradiente subtil opcional para destacar os filtros do mapa por trás, ou podes remover se preferires limpo
                 LinearGradient(
-                    colors: [Color(.systemBackground).opacity(0.85), Color(.systemBackground).opacity(0)],
+                    colors: [
+                        Color(.systemBackground).opacity(0.85),
+                        Color(.systemBackground).opacity(0)
+                    ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
@@ -97,23 +134,68 @@ struct MapServicesView: View {
                 .frame(height: 140)
             )
 
-            // 3. Cartão Flutuante Inferior (Apenas visível no Mapa quando selecionas um pin)
+            // Cartão de detalhes do serviço
+
             VStack {
                 Spacer()
                 spotDetailCardView
             }
         }
+
+        // Menu de navegação
+
+        .confirmationDialog(
+            "Como pretendes obter direções?",
+            isPresented: $showingDirections,
+            titleVisibility: .visible
+        ) {
+
+            if let spot = selectedSpot,
+               let latitude = spot.lat,
+               let longitude = spot.lon {
+
+                Button("Apple Maps") {
+                    PetSpotNavigation.openAppleMaps(
+                        latitude: latitude,
+                        longitude: longitude
+                    )
+                }
+
+                Button("Google Maps") {
+                    PetSpotNavigation.openGoogleMaps(
+                        latitude: latitude,
+                        longitude: longitude
+                    )
+                }
+
+                Button("Waze") {
+                    PetSpotNavigation.openWaze(
+                        latitude: latitude,
+                        longitude: longitude
+                    )
+                }
+            }
+
+            Button("Cancelar", role: .cancel) {
+                selectedSpot = nil
+            }
+        }
     }
 
-    // MARK: - Subviews Flutuantes
+    // MARK: - Filtros
 
     private var filterScrollView: some View {
+
         ScrollView(.horizontal, showsIndicators: false) {
+
             HStack(spacing: 10) {
+
                 ForEach(ServiceFilter.allCases) { filter in
+
                     Button {
                         selectedFilter = filter
                     } label: {
+
                         Text(filter.rawValue)
                             .font(.subheadline)
                             .fontWeight(.medium)
@@ -130,7 +212,12 @@ struct MapServicesView: View {
                                 : .primary
                             )
                             .cornerRadius(24)
-                            .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 2)
+                            .shadow(
+                                color: .black.opacity(0.08),
+                                radius: 4,
+                                x: 0,
+                                y: 2
+                            )
                     }
                 }
             }
@@ -139,13 +226,18 @@ struct MapServicesView: View {
         }
     }
 
+    // MARK: - Controlos superiores
+
     private var headerControlsView: some View {
+
         HStack {
-            // Pílula informativa de serviços próximos
+
             HStack(spacing: 6) {
+
                 Image(systemName: "location.fill")
                     .font(.caption)
                     .foregroundColor(.green)
+
                 Text("\(filteredSpots.count) serviços perto de ti")
                     .font(.subheadline)
                     .fontWeight(.medium)
@@ -155,57 +247,84 @@ struct MapServicesView: View {
             .padding(.vertical, 8)
             .background(Color(.systemBackground))
             .cornerRadius(20)
-            .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 2)
+            .shadow(
+                color: .black.opacity(0.08),
+                radius: 4,
+                x: 0,
+                y: 2
+            )
 
             Spacer()
 
-            // Seletor Mapa / Lista
             HStack(spacing: 0) {
+
                 Button {
                     viewMode = .map
                 } label: {
+
                     Text("Mapa")
                         .font(.subheadline)
                         .fontWeight(.semibold)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
-                        .background(viewMode == .map ? Color.green : Color.clear)
-                        .foregroundColor(viewMode == .map ? .white : .primary)
+                        .background(
+                            viewMode == .map ? Color.green : Color.clear
+                        )
+                        .foregroundColor(
+                            viewMode == .map ? .white : .primary
+                        )
                         .cornerRadius(18)
                 }
 
                 Button {
                     viewMode = .list
                 } label: {
+
                     Text("Lista")
                         .font(.subheadline)
                         .fontWeight(.semibold)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
-                        .background(viewMode == .list ? Color.green : Color.clear)
-                        .foregroundColor(viewMode == .list ? .white : .primary)
+                        .background(
+                            viewMode == .list ? Color.green : Color.clear
+                        )
+                        .foregroundColor(
+                            viewMode == .list ? .white : .primary
+                        )
                         .cornerRadius(18)
                 }
             }
             .padding(4)
             .background(Color(.systemBackground))
             .cornerRadius(22)
-            .shadow(color: .black.opacity(0.08), radius: 4, x: 0, y: 2)
+            .shadow(
+                color: .black.opacity(0.08),
+                radius: 4,
+                x: 0,
+                y: 2
+            )
         }
         .padding(.horizontal, 16)
     }
 
+    // MARK: - Cartão de detalhes
+
     @ViewBuilder
     private var spotDetailCardView: some View {
+
         if let spot = selectedSpot, viewMode == .map {
+
             VStack(alignment: .leading, spacing: 12) {
+
                 Capsule()
                     .fill(Color.secondary.opacity(0.3))
                     .frame(width: 36, height: 4)
                     .frame(maxWidth: .infinity, alignment: .center)
 
                 HStack(alignment: .top) {
+
                     VStack(alignment: .leading, spacing: 4) {
+
                         Text(spot.name)
                             .font(.title3)
                             .fontWeight(.bold)
@@ -215,7 +334,7 @@ struct MapServicesView: View {
                             .font(.subheadline)
                             .foregroundColor(.secondary)
                     }
-                    
+
                     Spacer()
 
                     Text("Disponível")
@@ -229,7 +348,9 @@ struct MapServicesView: View {
                 }
 
                 HStack(spacing: 12) {
+
                     Button(action: {}) {
+
                         Label("Ligar", systemImage: "phone.fill")
                             .font(.subheadline)
                             .fontWeight(.semibold)
@@ -240,15 +361,21 @@ struct MapServicesView: View {
                             .cornerRadius(16)
                     }
 
-                    Button(action: {}) {
-                        Label("Obter Direções", systemImage: "location.fill")
-                            .font(.subheadline)
-                            .fontWeight(.semibold)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(Color.green.opacity(0.12))
-                            .foregroundColor(.green)
-                            .cornerRadius(16)
+                    Button {
+                        showingDirections = true
+                    } label: {
+
+                        Label(
+                            "Obter Direções",
+                            systemImage: "location.fill"
+                        )
+                        .font(.subheadline)
+                        .fontWeight(.semibold)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Color.green.opacity(0.12))
+                        .foregroundColor(.green)
+                        .cornerRadius(16)
                     }
                 }
             }
@@ -262,9 +389,61 @@ struct MapServicesView: View {
                     topTrailingRadius: 32
                 )
             )
-            .shadow(color: .black.opacity(0.15), radius: 15, x: 0, y: -5)
+            .shadow(
+                color: .black.opacity(0.15),
+                radius: 15,
+                x: 0,
+                y: -5
+            )
             .transition(.move(edge: .bottom))
             .animation(.spring(), value: selectedSpot != nil)
         }
+    }
+}
+
+// MARK: - Abrir aplicações de navegação
+
+enum PetSpotNavigation {
+
+    static func openAppleMaps(
+        latitude: Double,
+        longitude: Double
+    ) {
+
+        guard let url = URL(
+            string: "maps://?daddr=\(latitude),\(longitude)&dirflg=d"
+        ) else {
+            return
+        }
+
+        UIApplication.shared.open(url)
+    }
+
+    static func openGoogleMaps(
+        latitude: Double,
+        longitude: Double
+    ) {
+
+        guard let url = URL(
+            string: "comgooglemaps://?daddr=\(latitude),\(longitude)&directionsmode=driving"
+        ) else {
+            return
+        }
+
+        UIApplication.shared.open(url)
+    }
+
+    static func openWaze(
+        latitude: Double,
+        longitude: Double
+    ) {
+
+        guard let url = URL(
+            string: "waze://?ll=\(latitude),\(longitude)&navigate=yes"
+        ) else {
+            return
+        }
+
+        UIApplication.shared.open(url)
     }
 }
