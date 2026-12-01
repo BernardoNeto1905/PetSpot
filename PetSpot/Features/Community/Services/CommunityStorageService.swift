@@ -7,21 +7,24 @@
 
 import Foundation
 import UIKit
-import FirebaseStorage
+import FirebaseFirestore
 
 enum CommunityStorageError: LocalizedError {
     case invalidImage
+    case imageTooLarge
     case uploadFailed
-    case downloadURLFailed
+    case deleteFailed
 
     var errorDescription: String? {
         switch self {
         case .invalidImage:
             return "Não foi possível processar uma das fotografias."
+        case .imageTooLarge:
+            return "A fotografia continua demasiado grande após a compressão."
         case .uploadFailed:
-            return "Não foi possível enviar a fotografia."
-        case .downloadURLFailed:
-            return "Não foi possível obter o endereço da fotografia."
+            return "Não foi possível guardar a fotografia."
+        case .deleteFailed:
+            return "Não foi possível eliminar a fotografia."
         }
     }
 }
@@ -30,11 +33,56 @@ final class CommunityStorageService {
 
     static let shared = CommunityStorageService()
 
-    private let storage = Storage.storage()
+    private let db = Firestore.firestore()
+    private let collectionName = "communityImages"
+
+    private let maximumImageSize = 850 * 1024
+    private let maximumDimension: CGFloat = 1600
 
     private init() {}
 
-    // MARK: - Upload de uma fotografia
+    // MARK: - Preparar imagem
+
+    private func prepareImage(_ image: UIImage) throws -> Data {
+
+        let originalSize = image.size
+
+        guard originalSize.width > 0, originalSize.height > 0 else {
+            throw CommunityStorageError.invalidImage
+        }
+
+        let scale = min(
+            maximumDimension / max(originalSize.width, originalSize.height),
+            1
+        )
+
+        let newSize = CGSize(
+            width: originalSize.width * scale,
+            height: originalSize.height * scale
+        )
+
+        let renderer = UIGraphicsImageRenderer(size: newSize)
+
+        let resizedImage = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: newSize))
+        }
+
+        for quality in stride(
+            from: 0.75,
+            through: 0.30,
+            by: -0.05
+        ) {
+            if let data = resizedImage.jpegData(
+                compressionQuality: quality
+            ), data.count <= maximumImageSize {
+                return data
+            }
+        }
+
+        throw CommunityStorageError.imageTooLarge
+    }
+
+    // MARK: - Guardar uma fotografia
 
     func uploadImage(
         _ image: UIImage,
@@ -42,63 +90,34 @@ final class CommunityStorageService {
         itemID: String
     ) async throws -> String {
 
-        guard let imageData = image.jpegData(compressionQuality: 0.8) else {
-            throw CommunityStorageError.invalidImage
-        }
+        let imageData = try prepareImage(image)
 
-        let imageID = UUID().uuidString
+        let document = db.collection(collectionName).document()
 
-        let imageReference = storage.reference()
-            .child("communityItems")
-            .child(userID)
-            .child(itemID)
-            .child("\(imageID).jpg")
+        let imageDocument: [String: Any] = [
+            "imageData": imageData,
+            "userID": userID,
+            "itemID": itemID,
+            "contentType": "image/jpeg",
+            "createdAt": FieldValue.serverTimestamp()
+        ]
 
-        let metadata = StorageMetadata()
-        metadata.contentType = "image/jpeg"
+        try await withCheckedThrowingContinuation {
+            (continuation: CheckedContinuation<Void, Error>) in
 
-        do {
-            _ = try await withCheckedThrowingContinuation {
-                (continuation: CheckedContinuation<StorageMetadata?, Error>) in
-
-                imageReference.putData(
-                    imageData,
-                    metadata: metadata
-                ) { metadata, error in
-
-                    if let error {
-                        continuation.resume(throwing: error)
-                    } else {
-                        continuation.resume(returning: metadata)
-                    }
+            document.setData(imageDocument) { error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: ())
                 }
             }
-
-            let downloadURL: URL = try await withCheckedThrowingContinuation {
-                (continuation: CheckedContinuation<URL, Error>) in
-
-                imageReference.downloadURL { url, error in
-
-                    if let error {
-                        continuation.resume(throwing: error)
-                    } else if let url {
-                        continuation.resume(returning: url)
-                    } else {
-                        continuation.resume(
-                            throwing: CommunityStorageError.downloadURLFailed
-                        )
-                    }
-                }
-            }
-
-            return downloadURL.absoluteString
-
-        } catch {
-            throw error
         }
+
+        return document.documentID
     }
 
-    // MARK: - Upload de várias fotografias
+    // MARK: - Guardar várias fotografias
 
     func uploadImages(
         _ images: [UIImage],
@@ -106,35 +125,38 @@ final class CommunityStorageService {
         itemID: String
     ) async throws -> [String] {
 
-        var uploadedURLs: [String] = []
+        var uploadedImageIDs: [String] = []
 
-        for image in images {
-            let url = try await uploadImage(
-                image,
-                userID: userID,
-                itemID: itemID
-            )
+        do {
+            for image in images {
+                let imageID = try await uploadImage(
+                    image,
+                    userID: userID,
+                    itemID: itemID
+                )
 
-            uploadedURLs.append(url)
+                uploadedImageIDs.append(imageID)
+            }
+
+            return uploadedImageIDs
+
+        } catch {
+            // Evita deixar imagens parcialmente carregadas
+            try? await deleteImages(at: uploadedImageIDs)
+            throw error
         }
-
-        return uploadedURLs
     }
 
     // MARK: - Eliminar uma fotografia
 
-    func deleteImage(at url: String) async throws {
+    func deleteImage(at imageID: String) async throws {
 
-        guard let imageURL = URL(string: url) else {
-            return
-        }
-
-        let reference = storage.reference(forURL: imageURL.absoluteString)
+        let document = db.collection(collectionName).document(imageID)
 
         try await withCheckedThrowingContinuation {
             (continuation: CheckedContinuation<Void, Error>) in
 
-            reference.delete { error in
+            document.delete { error in
                 if let error {
                     continuation.resume(throwing: error)
                 } else {
@@ -146,10 +168,10 @@ final class CommunityStorageService {
 
     // MARK: - Eliminar várias fotografias
 
-    func deleteImages(at urls: [String]) async throws {
+    func deleteImages(at imageIDs: [String]) async throws {
 
-        for url in urls {
-            try await deleteImage(at: url)
+        for imageID in imageIDs {
+            try await deleteImage(at: imageID)
         }
     }
 }
