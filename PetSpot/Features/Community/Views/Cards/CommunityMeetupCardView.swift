@@ -284,35 +284,12 @@ struct CommunityMeetupCardView: View {
         }
     }
 
-    private func remoteImage(_ urlString: String) -> some View {
+    private func remoteImage(_ imageID: String) -> some View {
 
-        AsyncImage(url: URL(string: urlString)) { phase in
-
-            switch phase {
-
-            case .success(let image):
-
-                image
-                    .resizable()
-                    .scaledToFill()
-
-            case .failure:
-
-                imagePlaceholder
-
-            case .empty:
-
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            @unknown default:
-
-                imagePlaceholder
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .background(Color(uiColor: .tertiarySystemGroupedBackground))
-        .clipped()
+        FirestoreImageView(imageID: imageID)
+            .frame(maxWidth: .infinity)
+            .background(Color(uiColor: .tertiarySystemGroupedBackground))
+            .clipped()
     }
 
     private var imagePlaceholder: some View {

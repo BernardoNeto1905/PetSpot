@@ -236,26 +236,12 @@ struct CommunityAlertDetailView: View {
             Text("Fotografias")
                 .font(.headline)
 
-            ForEach(Array(photos.enumerated()), id: \.offset) { index, url in
+            ForEach(Array(photos.enumerated()), id: \.offset) { index, imageID in
 
-                AsyncImage(url: URL(string: url)) { phase in
-
-                    switch phase {
-
-                    case .success(let image):
-                        image
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: .infinity)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
-
-                    case .failure, .empty:
-                        imagePlaceholder
-
-                    @unknown default:
-                        imagePlaceholder
-                    }
-                }
+                FirestoreImageView(imageID: imageID)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 300)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
             }
         }
     }
