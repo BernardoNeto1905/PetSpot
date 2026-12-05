@@ -38,6 +38,35 @@ struct PetSpotElement: Codable, Identifiable {
         return "Serviço para Animais"
     }
     
+    var phoneNumber: String? {
+        let phone = tags?["phone"]
+            ?? tags?["contact:phone"]
+            ?? tags?["mobile"]
+            ?? tags?["contact:mobile"]
+
+        guard let phone, !phone.isEmpty else {
+            return nil
+        }
+
+        return phone
+    }
+
+    var phoneURL: URL? {
+        guard let phone = phoneNumber else {
+            return nil
+        }
+
+        let cleanPhone = phone.filter {
+            $0.isNumber || $0 == "+"
+        }
+
+        guard !cleanPhone.isEmpty else {
+            return nil
+        }
+
+        return URL(string: "tel:\(cleanPhone)")
+    }
+    
     var coordinate: CLLocationCoordinate2D? {
         guard let lat = lat, let lon = lon else { return nil }
         return CLLocationCoordinate2D(latitude: lat, longitude: lon)

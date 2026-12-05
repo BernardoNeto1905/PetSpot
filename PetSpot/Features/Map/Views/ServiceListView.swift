@@ -75,19 +75,32 @@ struct ServiceListView: View {
 
                                 HStack(spacing: 12) {
 
-                                    Button(action: {
-                                        // Ação de ligar
-                                    }) {
+                                    if let phoneURL = spot.phoneURL {
+                                        Link(destination: phoneURL) {
+                                            Label(
+                                                "Ligar",
+                                                systemImage: "phone.fill"
+                                            )
+                                            .font(.subheadline)
+                                            .fontWeight(.semibold)
+                                            .frame(maxWidth: .infinity)
+                                            .padding(.vertical, 12)
+                                            .background(Color.green)
+                                            .foregroundColor(.white)
+                                            .cornerRadius(16)
+                                        }
+
+                                    } else {
                                         Label(
-                                            "Ligar",
-                                            systemImage: "phone.fill"
+                                            "Sem telefone",
+                                            systemImage: "phone"
                                         )
                                         .font(.subheadline)
                                         .fontWeight(.semibold)
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 12)
-                                        .background(Color.green)
-                                        .foregroundColor(.white)
+                                        .background(Color.gray.opacity(0.12))
+                                        .foregroundColor(.secondary)
                                         .cornerRadius(16)
                                     }
 

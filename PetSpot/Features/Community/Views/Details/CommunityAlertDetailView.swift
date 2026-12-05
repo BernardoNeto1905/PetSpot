@@ -221,10 +221,67 @@ struct CommunityAlertDetailView: View {
             Text("Contacto")
                 .font(.headline)
 
-            informationRow(
-                title: "Contacto disponibilizado",
-                value: item.contact
-            )
+            if let contact = item.contact,
+               !contact.trimmingCharacters(
+                    in: .whitespacesAndNewlines
+               ).isEmpty {
+
+                let cleanPhone = contact.filter {
+                    $0.isNumber || $0 == "+"
+                }
+
+                let digitCount = cleanPhone.filter {
+                    $0.isNumber
+                }.count
+
+                if digitCount >= 9,
+                   let phoneURL = URL(string: "tel:\(cleanPhone)") {
+
+                    Link(destination: phoneURL) {
+
+                        HStack(spacing: 12) {
+
+                            Image(systemName: "phone.fill")
+                                .foregroundStyle(.green)
+
+                            VStack(alignment: .leading, spacing: 4) {
+
+                                Text("Ligar ao contacto")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+
+                                Text(contact)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(.green)
+                            }
+
+                            Spacer()
+
+                            Image(systemName: "phone.arrow.up.right")
+                                .foregroundStyle(.green)
+                        }
+                        .padding()
+                        .background(Color.green.opacity(0.10))
+                        .clipShape(
+                            RoundedRectangle(cornerRadius: 12)
+                        )
+                    }
+
+                } else {
+
+                    informationRow(
+                        title: "Contacto disponibilizado",
+                        value: contact
+                    )
+                }
+
+            } else {
+
+                informationRow(
+                    title: "Contacto disponibilizado",
+                    value: nil
+                )
+            }
         }
     }
 
