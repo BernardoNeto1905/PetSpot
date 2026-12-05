@@ -7,16 +7,20 @@
 
 import SwiftUI
 import UIKit
+import PDFKit
+import UniformTypeIdentifiers
 
 struct PetDetailView: View {
-    @State private var pet : Pet
+
+    @State private var pet: Pet
     @State private var isEditingPet = false
-    
+
     init(pet: Pet) {
         _pet = State(initialValue: pet)
     }
- 
+
     @State private var selectedTab = 0
+
     @Environment(\.dismiss) private var dismiss
 
     // MARK: - Verificar se é uma cadela
@@ -196,7 +200,6 @@ struct PetDetailView: View {
                 }
             }
         }
-        
         .sheet(isPresented: $isEditingPet, onDismiss: {
             Task {
                 await refreshPet()
@@ -210,7 +213,7 @@ struct PetDetailView: View {
             AddPetView(pet: pet)
         }
     }
-    
+
     @MainActor
     private func refreshPet() async {
         do {
@@ -507,71 +510,281 @@ struct ClinicalRow: View {
 struct DocumentsTab: View {
     let pet: Pet
 
+    @State private var documents: [PetDocument] = []
+    @State private var isImporterPresented = false
+    @State private var selectedDocument: PetDocument?
+    @State private var documentToDelete: PetDocument?
+    @State private var errorMessage: String?
+    @State private var isLoading = true
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Documentos Guardados")
-                .font(.headline)
 
-            VStack(spacing: 12) {
-                DocumentRow(
-                    title: "Boletim de Vacinas",
-                    icon: "doc.text.fill",
-                    color: .blue
-                )
+            HStack {
+                Text("Documentos Guardados")
+                    .font(.headline)
 
-                DocumentRow(
-                    title: "Seguro de Saúde",
-                    icon: "shield.fill",
-                    color: .green
-                )
+                Spacer()
 
-                DocumentRow(
-                    title: "Registo Municipal",
-                    icon: "building.2.fill",
-                    color: .orange
-                )
+                Text("\(documents.count)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
-            Button(action: {}) {
+            if isLoading {
+                ProgressView()
+                    .frame(maxWidth: .infinity)
+                    .padding()
+
+            } else if documents.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "doc.text")
+                        .font(.system(size: 32))
+                        .foregroundStyle(.secondary)
+
+                    Text("Ainda não existem documentos")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+
+                    Text("Adiciona boletins de vacinas, exames ou certificados em PDF.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 28)
+                .background(Color(.secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+
+            } else {
+                VStack(spacing: 10) {
+                    ForEach(documents) { document in
+                        HStack(spacing: 12) {
+                            Image(systemName: "doc.richtext.fill")
+                                .font(.title2)
+                                .foregroundStyle(.red)
+
+                            Button {
+                                selectedDocument = document
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(document.name)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(2)
+
+                                    Text(document.createdAt.formatted(
+                                        date: .numeric,
+                                        time: .omitted
+                                    ))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button(role: .destructive) {
+                                documentToDelete = document
+                            } label: {
+                                Image(systemName: "trash")
+                                    .foregroundStyle(.secondary)
+                                    .padding(8)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding()
+                        .background(Color(.secondarySystemBackground))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                }
+            }
+
+            Button {
+                isImporterPresented = true
+            } label: {
                 Label(
-                    "Adicionar Documento",
+                    "Adicionar documento PDF",
                     systemImage: "doc.badge.plus"
                 )
+                .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity)
                 .padding()
                 .background(Color.accentColor)
                 .foregroundStyle(.white)
-                .cornerRadius(12)
+                .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             .padding(.top, 8)
+        }
+        .task {
+            await loadDocuments()
+        }
+        .fileImporter(
+            isPresented: $isImporterPresented,
+            allowedContentTypes: [.pdf],
+            allowsMultipleSelection: false
+        ) { result in
+            Task {
+                await importDocument(result)
+            }
+        }
+        .sheet(item: $selectedDocument) { document in
+            NavigationStack {
+                PDFDocumentViewer(data: document.data)
+                    .navigationTitle(document.name)
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Fechar") {
+                                selectedDocument = nil
+                            }
+                        }
+                    }
+            }
+        }
+        .confirmationDialog(
+            "Apagar documento?",
+            isPresented: Binding(
+                get: { documentToDelete != nil },
+                set: {
+                    if !$0 {
+                        documentToDelete = nil
+                    }
+                }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Apagar", role: .destructive) {
+                guard let document = documentToDelete else { return }
+
+                Task {
+                    await deleteDocument(document)
+                }
+            }
+
+            Button("Cancelar", role: .cancel) {
+                documentToDelete = nil
+            }
+        } message: {
+            Text("Esta ação não pode ser desfeita.")
+        }
+        .alert(
+            "Não foi possível concluir",
+            isPresented: Binding(
+                get: { errorMessage != nil },
+                set: {
+                    if !$0 {
+                        errorMessage = nil
+                    }
+                }
+            )
+        ) {
+            Button("OK", role: .cancel) {
+                errorMessage = nil
+            }
+        } message: {
+            Text(errorMessage ?? "")
+        }
+    }
+
+    // MARK: Carregar documentos
+
+    @MainActor
+    private func loadDocuments() async {
+        isLoading = true
+        defer { isLoading = false }
+
+        do {
+            documents = try await PetDocumentService.fetchDocuments(for: pet)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: Importar documento
+
+    @MainActor
+    private func importDocument(
+        _ result: Result<[URL], Error>
+    ) async {
+        do {
+            guard let url = try result.get().first else {
+                return
+            }
+
+            let hasAccess = url.startAccessingSecurityScopedResource()
+
+            defer {
+                if hasAccess {
+                    url.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            let data = try Data(contentsOf: url)
+
+            try await PetDocumentService.addDocument(
+                data: data,
+                name: url.deletingPathExtension().lastPathComponent,
+                pet: pet
+            )
+
+            await loadDocuments()
+
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: Apagar documento
+
+    @MainActor
+    private func deleteDocument(_ document: PetDocument) async {
+        do {
+            try await PetDocumentService.deleteDocument(
+                document,
+                pet: pet
+            )
+
+            documents.removeAll {
+                $0.id == document.id
+            }
+
+            documentToDelete = nil
+
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 }
 
-// MARK: - Linha de documento
+// MARK: - Visualizador PDF
 
-struct DocumentRow: View {
-    let title: String
-    let icon: String
-    let color: Color
+private struct PDFDocumentViewer: View {
+    let data: Data
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .foregroundStyle(color)
-                .font(.title3)
+        PDFKitRepresentable(data: data)
+            .ignoresSafeArea(edges: .bottom)
+    }
+}
 
-            Text(title)
-                .font(.subheadline)
+private struct PDFKitRepresentable: UIViewRepresentable {
+    let data: Data
 
-            Spacer()
+    func makeUIView(context: Context) -> PDFView {
+        let pdfView = PDFView()
 
-            Image(systemName: "chevron.right")
-                .font(.caption)
-                .foregroundStyle(.gray)
+        pdfView.autoScales = true
+        pdfView.displayMode = .singlePageContinuous
+        pdfView.displayDirection = .vertical
+        pdfView.document = PDFDocument(data: data)
+
+        return pdfView
+    }
+
+    func updateUIView(_ pdfView: PDFView, context: Context) {
+        if pdfView.document == nil {
+            pdfView.document = PDFDocument(data: data)
         }
-        .padding()
-        .background(Color(.secondarySystemBackground))
-        .cornerRadius(10)
     }
 }
