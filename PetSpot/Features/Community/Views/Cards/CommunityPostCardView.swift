@@ -29,34 +29,42 @@ struct CommunityPostCardView: View {
         return []
     }
 
+    
     var body: some View {
-        
-        NavigationLink {
-            CommunityPostDetailView(item: item)
-        } label: {
 
-            VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14) {
 
-                header
+            NavigationLink {
+                CommunityPostDetailView(item: item)
+            } label: {
 
-                if !item.content.isEmpty {
+                VStack(alignment: .leading, spacing: 14) {
 
-                    Text(item.content)
-                        .font(.body)
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    header
+
+                    if !item.content.isEmpty {
+                        Text(item.content)
+                            .font(.body)
+                            .foregroundStyle(.primary)
+                            .frame(
+                                maxWidth: .infinity,
+                                alignment: .leading
+                            )
+                    }
+
+                    imageGallery
                 }
-
-                imageGallery
-
-                footer
+                .contentShape(Rectangle())
             }
-            .padding(16)
-            .background(Color(uiColor: .secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .buttonStyle(.plain)
+
+            footer
         }
-        .buttonStyle(.plain)
+        .padding(16)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 18))
     }
+
 
     // MARK: - Cabeçalho
 
@@ -141,35 +149,12 @@ struct CommunityPostCardView: View {
 
     // MARK: - Rodapé
 
+    
     private var footer: some View {
-
-        HStack(spacing: 18) {
-
-            Label(
-                "\(item.likesCount)",
-                systemImage: "heart"
-            )
-
-            Label(
-                "\(item.commentsCount)",
-                systemImage: "bubble.right"
-            )
-
-            Spacer()
-
-            ShareLink(
-                item: shareText,
-                subject: Text("Publicação PetSpot")
-            ) {
-
-                Label(
-                    "Partilhar",
-                    systemImage: "square.and.arrow.up"
-                )
-            }
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
+        CommunityPostInteractionsView(
+            item: item,
+            showShare: true
+        )
     }
 
     // MARK: - Partilha

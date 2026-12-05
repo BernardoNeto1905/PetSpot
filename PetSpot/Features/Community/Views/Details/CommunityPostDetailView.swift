@@ -170,25 +170,40 @@ struct CommunityPostDetailView: View {
 
     // MARK: - Interações
 
+    
     private var interactionSection: some View {
-        HStack(spacing: 24) {
+        VStack(alignment: .leading, spacing: 16) {
 
-            Label(
-                "\(item.likesCount) Gostos",
-                systemImage: "heart"
-            )
+            Text("Interações")
+                .font(.headline)
 
-            Label(
-                "\(item.commentsCount) Comentários",
-                systemImage: "bubble.right"
-            )
+            CommunityPostInteractionsView(item: item)
 
-            Spacer()
+            Divider()
+
+            NavigationLink {
+                CommunityCommentsView(item: item)
+            } label: {
+
+                HStack {
+                    Image(systemName: "bubble.left.and.bubble.right.fill")
+                        .foregroundStyle(.green)
+
+                    Text("Ver todos os comentários")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+
+                    Spacer()
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 8)
+            }
         }
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
-        .padding(.top, 8)
     }
+
     
     // MARK: - Apagar publicação
 
