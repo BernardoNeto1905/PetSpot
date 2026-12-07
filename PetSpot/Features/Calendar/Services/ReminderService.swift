@@ -258,12 +258,24 @@ enum ReminderService {
 
     // MARK: - Apagar lembrete
 
-    static func deleteReminder(id: String) async throws {
+    static func deleteReminder(_ reminder: Reminder) async throws {
+
+        // Eliminar primeiro da app Lembretes da Apple, se estiver sincronizado.
+        if reminder.syncWithiOSReminders,
+           let identifier = reminder.iosReminderIdentifier,
+           !identifier.isEmpty {
+
+            let manager = ReminderManager()
+            try await manager.deleteReminder(identifier: identifier)
+        }
+
+        // Eliminar do Firestore.
         try await remindersCollection()
-            .document(id)
+            .document(reminder.id)
             .delete()
 
-        cancelLocalNotification(reminderID: id)
+        // Cancelar a notificação local.
+        cancelLocalNotification(reminderID: reminder.id)
     }
 }
 

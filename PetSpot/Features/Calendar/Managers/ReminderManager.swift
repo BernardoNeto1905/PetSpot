@@ -135,4 +135,54 @@ final class ReminderManager: ObservableObject {
             }
         }
     }
+    
+    func deleteReminder(identifier: String) async throws {
+        let granted: Bool
+
+        if #available(iOS 17.0, *) {
+            granted = try await withCheckedThrowingContinuation {
+                (continuation: CheckedContinuation<Bool, Error>) in
+
+                eventStore.requestFullAccessToReminders { granted, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else {
+                        continuation.resume(returning: granted)
+                    }
+                }
+            }
+        } else {
+            granted = try await withCheckedThrowingContinuation {
+                (continuation: CheckedContinuation<Bool, Error>) in
+
+                eventStore.requestAccess(to: .reminder) { granted, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else {
+                        continuation.resume(returning: granted)
+                    }
+                }
+            }
+        }
+
+        guard granted else {
+            throw NSError(
+                domain: "ReminderManager",
+                code: 1,
+                userInfo: [
+                    NSLocalizedDescriptionKey:
+                        "Não foi possível obter autorização para eliminar o lembrete da app Lembretes."
+                ]
+            )
+        }
+
+        guard let calendarItem = eventStore.calendarItem(
+            withIdentifier: identifier
+        ) as? EKReminder else {
+            // O lembrete já não existe na app Lembretes.
+            return
+        }
+
+        try eventStore.remove(calendarItem, commit: true)
+    }
 }

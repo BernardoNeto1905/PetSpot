@@ -86,7 +86,12 @@ struct ScheduleView: View {
                                 reminders: filteredReminders,
                                 pets: pets,
                                 onToggle: { reminder in
-                                    Task { await toggleReminder(reminder) }
+                                    Task {
+                                        await toggleReminder(reminder)
+                                    }
+                                },
+                                onDelete: { reminderID in
+                                    reminders.removeAll { $0.id == reminderID }
                                 }
                             )
                         }
@@ -375,18 +380,24 @@ struct ReminderSectionsView: View {
     let reminders: [Reminder]
     let pets: [Pet]
     let onToggle: (Reminder) -> Void
+    let onDelete: (String) -> Void
 
     private var todayReminders: [Reminder] {
-        reminders.filter { Calendar.current.isDateInToday($0.date) }
+        reminders.filter {
+            Calendar.current.isDateInToday($0.date)
+        }
     }
 
     private var tomorrowReminders: [Reminder] {
-        reminders.filter { Calendar.current.isDateInTomorrow($0.date) }
+        reminders.filter {
+            Calendar.current.isDateInTomorrow($0.date)
+        }
     }
 
     private var upcomingReminders: [Reminder] {
         reminders.filter {
-            !Calendar.current.isDateInToday($0.date) && !Calendar.current.isDateInTomorrow($0.date)
+            !Calendar.current.isDateInToday($0.date)
+            && !Calendar.current.isDateInTomorrow($0.date)
         }
     }
 
@@ -398,18 +409,29 @@ struct ReminderSectionsView: View {
                     subtitle: formatDateHeader(Date()),
                     reminders: todayReminders,
                     pets: pets,
-                    accentColor: .orange
+                    accentColor: .orange,
+                    onDelete: onDelete
                 )
             }
 
             if !tomorrowReminders.isEmpty {
-                let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+                let tomorrow = Calendar.current.date(
+                    byAdding: .day,
+                    value: 1,
+                    to: Date()
+                ) ?? Date()
+
                 ReminderSectionGroup(
                     title: "Amanhã",
                     subtitle: formatDateHeader(tomorrow),
                     reminders: tomorrowReminders,
                     pets: pets,
-                    accentColor: Color(red: 0.0, green: 0.68, blue: 0.45)
+                    accentColor: Color(
+                        red: 0.0,
+                        green: 0.68,
+                        blue: 0.45
+                    ),
+                    onDelete: onDelete
                 )
             }
 
@@ -419,7 +441,8 @@ struct ReminderSectionsView: View {
                     subtitle: "",
                     reminders: upcomingReminders,
                     pets: pets,
-                    accentColor: .blue
+                    accentColor: .blue,
+                    onDelete: onDelete
                 )
             }
         }
@@ -440,24 +463,40 @@ struct ReminderSectionGroup: View {
     let reminders: [Reminder]
     let pets: [Pet]
     let accentColor: Color
+    let onDelete: (String) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(title)
                     .font(.title3.bold())
+
                 Spacer()
+
                 Text(subtitle)
                     .font(.subheadline)
                     .foregroundColor(.gray)
             }
 
             ForEach(reminders) { reminder in
-                ReminderCardView(
-                    reminder: reminder,
-                    pet: pets.first(where: { $0.id == reminder.petID }),
-                    accentColor: accentColor
-                )
+                NavigationLink {
+                    ReminderDetailView(
+                        reminder: reminder,
+                        pet: pets.first(where: {
+                            $0.id == reminder.petID
+                        }),
+                        onDelete: onDelete
+                    )
+                } label: {
+                    ReminderCardView(
+                        reminder: reminder,
+                        pet: pets.first(where: {
+                            $0.id == reminder.petID
+                        }),
+                        accentColor: accentColor
+                    )
+                }
+                .buttonStyle(.plain)
             }
         }
     }

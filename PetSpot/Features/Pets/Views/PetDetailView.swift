@@ -359,19 +359,35 @@ struct GeneralTab: View {
 
 // MARK: - Aba Saúde & Vacinas
 
+
 struct HealthAndVaccinesTab: View {
     let pet: Pet
 
+    @State private var pdfFile: PetPDFFile?
+    @State private var pdfError: String?
+
+    private var microchipText: String {
+        pet.microchipNumber.isEmpty
+            ? "Não registado"
+            : pet.microchipNumber
+    }
+
+    private var weightText: String {
+        guard let weight = pet.weight else {
+            return "Não registado"
+        }
+
+        return String(format: "%.1f kg", weight)
+    }
+
     var body: some View {
         VStack(spacing: 16) {
+
+            // Microchip e peso
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
                     Image(systemName: "cpu")
                         .foregroundStyle(.green)
-
-                    let microchipText = pet.microchipNumber.isEmpty
-                        ? "Não registado"
-                        : pet.microchipNumber
 
                     Text("Microchip #\(microchipText)")
                         .font(.subheadline)
@@ -382,7 +398,7 @@ struct HealthAndVaccinesTab: View {
                     Image(systemName: "scalemass")
                         .foregroundStyle(.green)
 
-                    Text("Peso: \(pet.weight.map { String(format: "%.1f kg", $0) } ?? "Não registado")")
+                    Text("Peso: \(weightText)")
                         .font(.subheadline)
                         .fontWeight(.medium)
                 }
@@ -392,6 +408,7 @@ struct HealthAndVaccinesTab: View {
             .background(Color(.secondarySystemBackground))
             .cornerRadius(16)
 
+            // Vacinas
             HStack {
                 HStack(spacing: 12) {
                     Image(systemName: "cross.case.fill")
@@ -418,6 +435,7 @@ struct HealthAndVaccinesTab: View {
             .background(Color.orange.opacity(0.1))
             .cornerRadius(16)
 
+            // Historial clínico
             VStack(alignment: .leading, spacing: 16) {
                 HStack {
                     Text("Historial clínico")
@@ -441,10 +459,17 @@ struct HealthAndVaccinesTab: View {
             .background(Color(.secondarySystemBackground))
             .cornerRadius(16)
 
-            Button(action: {}) {
+            // Descarregar PDF
+            Button {
+                do {
+                    let url = try PetPDFGenerator.generate(for: pet)
+                    pdfFile = PetPDFFile(url: url)
+                } catch {
+                    pdfError = error.localizedDescription
+                }
+            } label: {
                 HStack {
                     Image(systemName: "arrow.down.doc")
-
                     Text("Descarregar PDF")
                         .fontWeight(.semibold)
                 }
@@ -455,6 +480,22 @@ struct HealthAndVaccinesTab: View {
                 .cornerRadius(16)
             }
             .padding(.top, 8)
+            .sheet(item: $pdfFile) { file in
+                PetPDFShareSheet(url: file.url)
+            }
+            .alert(
+                "Erro ao gerar PDF",
+                isPresented: Binding(
+                    get: { pdfError != nil },
+                    set: { if !$0 { pdfError = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {
+                    pdfError = nil
+                }
+            } message: {
+                Text(pdfError ?? "")
+            }
         }
     }
 }
