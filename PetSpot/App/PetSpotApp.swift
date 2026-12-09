@@ -7,10 +7,8 @@
 
 
 import SwiftUI
-import SwiftData
 import FirebaseCore
 import FirebaseAuth
-import UIKit
 
 @main
 struct PetSpotApp: App {
@@ -27,57 +25,45 @@ struct PetSpotApp: App {
 }
 
 struct PetSpotRootView: View {
-    @Environment(\.modelContext)
-    private var modelContext
-
-    @AppStorage("isAuthenticated")
-    private var isAuthenticated = false
-
-    @AppStorage("currentUserID")
-    private var currentUserID = ""
-
-    @AppStorage("currentUserName")
-    private var currentUserName = "Utilizador"
-
+    @State private var user: FirebaseAuth.User?
     @State private var isCheckingSession = true
+    @State private var isAuthenticating = false
+    @State private var listener: AuthStateDidChangeListenerHandle?
 
     var body: some View {
         Group {
             if isCheckingSession {
                 ProgressView("A verificar sessão...")
-            } else if isAuthenticated {
-                MainTabView(
-                    isAuthenticated: $isAuthenticated
-                )
+            } else if let user, !isAuthenticating {
+                MainTabView(user: user)
+                    .id(user.uid)
             } else {
-                AuthView(
-                    isAuthenticated: $isAuthenticated
-                )
+                AuthView(isLoading: $isAuthenticating)
             }
         }
-        .task {
-            validateSession()
+        .onAppear {
+            guard listener == nil else { return }
+            listener = Auth.auth().addStateDidChangeListener { _, currentUser in
+                if let previousUID = user?.uid, previousUID != currentUser?.uid {
+                    Task {
+                        await LocalNotificationService.shared.cancelReminders(for: previousUID)
+                    }
+                } else if isCheckingSession && currentUser == nil {
+                    Task {
+                        if Auth.auth().currentUser == nil {
+                            await LocalNotificationService.shared.cancelReminders(for: nil)
+                        }
+                    }
+                }
+                user = currentUser
+                isCheckingSession = false
+            }
         }
-    }
-
-    private func validateSession() {
-        defer {
-            isCheckingSession = false
+        .onDisappear {
+            if let listener {
+                Auth.auth().removeStateDidChangeListener(listener)
+                self.listener = nil
+            }
         }
-
-        guard let user = Auth.auth().currentUser else {
-            clearSession()
-            return
-        }
-
-        currentUserID = user.uid
-        currentUserName = user.displayName ?? "Utilizador"
-        isAuthenticated = true
-    }
-    
-    private func clearSession() {
-        currentUserID = ""
-        currentUserName = "Utilizador"
-        isAuthenticated = false
     }
 }

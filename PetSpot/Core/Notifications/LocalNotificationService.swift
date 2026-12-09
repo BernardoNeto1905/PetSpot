@@ -82,6 +82,35 @@ final class LocalNotificationService {
         )
     }
 
+    static func reminderPrefix(for uid: String) -> String {
+        "petspot_reminder_user_\(uid.count)_\(uid)_"
+    }
+
+    func cancelReminders(for uid: String?) async {
+        let prefix = uid.map(Self.reminderPrefix(for:)) ?? "petspot_reminder_"
+        await cancelReminders { id in
+            id.hasPrefix(prefix) || Self.isLegacyReminder(id)
+        }
+    }
+
+    func cancelLegacyReminders() async {
+        await cancelReminders(matching: Self.isLegacyReminder)
+    }
+
+    private static func isLegacyReminder(_ id: String) -> Bool {
+        id.hasPrefix("petspot_reminder_") && !id.hasPrefix("petspot_reminder_user_")
+    }
+
+    private func cancelReminders(matching matches: (String) -> Bool) async {
+        let pending = await notificationCenter.pendingNotificationRequests()
+        let delivered = await notificationCenter.deliveredNotifications()
+        let identifiers = Set(
+            (pending.map(\.identifier) + delivered.map(\.request.identifier)).filter(matches)
+        )
+        notificationCenter.removePendingNotificationRequests(withIdentifiers: Array(identifiers))
+        notificationCenter.removeDeliveredNotifications(withIdentifiers: Array(identifiers))
+    }
+
     // MARK: - Cancelar todas as notificações pendentes
 
     func cancelAllNotifications() {

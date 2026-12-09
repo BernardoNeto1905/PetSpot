@@ -5,17 +5,13 @@
 //  Created by Bernardo Neto on 12/11/2026.
 //
 import SwiftUI
-import FirebaseAuth
 import PhotosUI
 
 struct CreateCommunityItemView: View {
 
     @Environment(\.dismiss) private var dismiss
 
-    @AppStorage("currentUserName")
-    private var currentUserName = "Utilizador"
-
-    let onSave: (CommunityItem) async throws -> Void
+    let onSave: (CommunityItem, [UIImage]) async throws -> Void
 
     @State private var selectedType: CommunityItemType = .post
     @State private var isPublishing = false
@@ -198,37 +194,13 @@ struct CreateCommunityItemView: View {
             return
         }
 
-        guard let user = Auth.auth().currentUser else {
-
-            errorMessage = "É necessário iniciar sessão para publicar."
-            return
-        }
-
         isPublishing = true
 
         Task {
 
             do {
 
-                var finalItem = item
-
-                // Upload das fotografias
-
-                if !images.isEmpty {
-
-                    let urls = try await CommunityStorageService.shared.uploadImages(
-                        images,
-                        userID: user.uid,
-                        itemID: item.id
-                    )
-
-                    finalItem.imageURLs = urls
-
-                    // Mantém compatibilidade com o campo antigo.
-                    finalItem.imageURL = urls.first
-                }
-
-                try await onSave(finalItem)
+                try await onSave(item, images)
 
                 await MainActor.run {
                     isPublishing = false

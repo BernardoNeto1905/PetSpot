@@ -1,3 +1,11 @@
+//
+//  CameraPicker.swift
+//  PetSpot
+//
+//  Created by Bernardo Neto on 08/12/2026.
+//
+
+
 
 import SwiftUI
 import UIKit

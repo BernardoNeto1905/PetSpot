@@ -9,6 +9,10 @@ import SwiftUI
 
 struct PetListView: View {
 
+    @EnvironmentObject private var profile: UserProfileStore
+
+    let onProfileTap: () -> Void
+
     // MARK: - Estado
 
     @State private var pets: [Pet] = []
@@ -18,9 +22,6 @@ struct PetListView: View {
     @State private var errorMessage: String?
 
     @State private var showAddPetSheet = false
-
-    @AppStorage("currentUserName")
-    private var userName: String = "Utilizador"
 
     private let petSpotGreen = Color(
         red: 0.0,
@@ -38,10 +39,6 @@ struct PetListView: View {
 
     private var completedRemindersCount: Int {
         todayReminders.filter { $0.isCompleted }.count
-    }
-
-    private var currentUserDisplayName: String {
-        userName
     }
 
     // MARK: - Carregar dados do Firebase
@@ -120,27 +117,13 @@ struct PetListView: View {
                         Spacer()
 
                         HStack(spacing: 12) {
-                            ZStack(alignment: .topTrailing) {
-                                Image(systemName: "bell")
-                                    .font(.system(size: 20))
-                                    .padding(8)
-                                    .background(
-                                        Color(.secondarySystemBackground)
-                                    )
-                                    .clipShape(Circle())
 
-                                Circle()
-                                    .fill(Color.orange)
-                                    .frame(width: 8, height: 8)
-                                    .offset(x: -2, y: 2)
+
+                            Button(action: onProfileTap) {
+                                ProfileAvatar(image: profile.image, size: 38)
                             }
-
-                            Image(systemName: "person.crop.circle.fill")
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: 38, height: 38)
-                                .clipShape(Circle())
-                                .foregroundColor(.gray)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Abrir perfil")
                         }
                     }
                     .padding(.horizontal)
@@ -148,7 +131,7 @@ struct PetListView: View {
                     // Saudação
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
-                            Text("Olá, \(currentUserDisplayName)!")
+                            Text("Olá, \(profile.displayName)!")
                                 .font(.system(size: 28, weight: .bold))
 
                             Image(systemName: "pawprint.fill")

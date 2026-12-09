@@ -1,0 +1,244 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function own(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    function active(data) {
+      return data.get('isDeleting', false) == false;
+    }
+
+    function markingForDeletion() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isDeleting'])
+        && request.resource.data.isDeleting == true;
+    }
+
+    function petPath(uid, petID) {
+      return /databases/$(database)/documents/users/$(uid)/pets/$(petID);
+    }
+
+    match /users/{uid} {
+      allow get, create, update: if own(uid);
+
+      match /pets/{petID} {
+        allow read: if own(uid);
+        allow create: if own(uid) && request.resource.data.userId == uid && active(request.resource.data);
+        allow update: if own(uid)
+          && (markingForDeletion() || (active(resource.data) && active(request.resource.data)
+            && request.resource.data.userId == uid));
+        allow delete: if own(uid) && !active(resource.data);
+
+        match /documents/{documentID} {
+          allow read, delete: if own(uid);
+          allow create: if own(uid) && exists(petPath(uid, petID)) && active(get(petPath(uid, petID)).data)
+            && request.resource.data.name is string
+            && request.resource.data.pdfData is bytes
+            && request.resource.data.pdfData.size() <= 700 * 1024
+            && request.resource.data.createdAt == request.time;
+        }
+      }
+
+      match /reminders/{reminderID} {
+        allow read, write: if own(uid);
+      }
+
+      match /blockedUsers/{blockedUID} {
+        allow read, delete: if own(uid);
+        allow create, update: if own(uid) && uid != blockedUID
+          && request.resource.data.keys().hasOnly(['name', 'createdAt'])
+          && request.resource.data.name is string && request.resource.data.createdAt == request.time;
+      }
+    }
+
+    function postPath(postID) {
+      return /databases/$(database)/documents/communityItems/$(postID);
+    }
+
+    function likePath(postID, uid) {
+      return /databases/$(database)/documents/communityItems/$(postID)/likes/$(uid);
+    }
+
+    function commentPath(postID, commentID) {
+      return /databases/$(database)/documents/communityItems/$(postID)/comments/$(commentID);
+    }
+
+    function participantPath(postID, uid) {
+      return /databases/$(database)/documents/communityItems/$(postID)/participants/$(uid);
+    }
+
+    function isOwnerCleanup(postID) {
+      let parent = get(postPath(postID)).data;
+      return !active(parent) && own(parent.authorId);
+    }
+
+    function likeDelta(postID) {
+      let path = likePath(postID, request.auth.uid);
+      return (existsAfter(path) ? 1 : 0) - (exists(path) ? 1 : 0);
+    }
+
+    function matchesLike(postID) {
+      let parent = get(postPath(postID)).data;
+      let after = getAfter(postPath(postID)).data;
+      let delta = likeDelta(postID);
+      return parent.type == 'post' && active(parent) && active(after) && delta != 0
+        && after.likesCount is int && after.likesCount >= 0
+        && after.likesCount == parent.get('likesCount', 0) + delta;
+    }
+
+    function matchesComment(postID, commentID) {
+      let path = commentPath(postID, commentID);
+      let parent = get(postPath(postID)).data;
+      let after = getAfter(postPath(postID)).data;
+      return parent.type == 'post' && active(parent) && active(after)
+        && after.lastCommentMutation == commentID && after.commentsCount is int && after.commentsCount >= 0
+        && ((!exists(path) && existsAfter(path) && own(getAfter(path).data.authorId)
+             && after.commentsCount == parent.get('commentsCount', 0) + 1)
+          || (exists(path) && !existsAfter(path) && own(get(path).data.authorId)
+             && after.commentsCount == parent.get('commentsCount', 0) - 1));
+    }
+
+    function confirmedBefore(path) {
+      return exists(path) && get(path).data.status == 'confirmed';
+    }
+
+    function confirmedAfter(path) {
+      return existsAfter(path) && getAfter(path).data.status == 'confirmed';
+    }
+
+    function matchesParticipant(postID, uid) {
+      let path = participantPath(postID, uid);
+      let parent = get(postPath(postID)).data;
+      let after = getAfter(postPath(postID)).data;
+      let delta = (confirmedAfter(path) ? 1 : 0) - (confirmedBefore(path) ? 1 : 0);
+      let count = parent.get('participantsCount', 0) + delta;
+      let limit = parent.get('maxParticipants', null);
+      let status = parent.get('meetupStatus', 'open');
+      return parent.type == 'meetup' && active(parent) && active(after) && count >= 0
+        && after.participantsCount is int && after.participantsCount == count
+        && (delta != 1 || (status != 'cancelled' && (limit == null || count <= limit)))
+        && after.get('meetupStatus', 'open')
+          == (limit == null || status == 'cancelled' ? status : (count >= limit ? 'full' : 'open'));
+    }
+
+    function validNewPost(postID) {
+      let post = request.resource.data;
+      return own(post.authorId) && post.id == postID && active(post)
+        && post.type in ['post', 'alert', 'meetup']
+        && post.likesCount == 0 && post.commentsCount == 0
+        && (post.type != 'meetup'
+          ? post.participantsCount == 0
+          : post.participantsCount == 1
+            && confirmedAfter(participantPath(postID, request.auth.uid)));
+    }
+
+    function authorEdit(changed) {
+      return own(resource.data.authorId) && (markingForDeletion()
+        || (active(resource.data) && active(request.resource.data)
+          && changed.hasOnly(['content', 'title', 'petDescription', 'contact', 'location', 'latitude', 'longitude'])));
+    }
+
+    function validPostUpdate(postID) {
+      let changed = request.resource.data.diff(resource.data).affectedKeys();
+      return authorEdit(changed)
+        || (changed.hasOnly(['likesCount']) && matchesLike(postID))
+        || (changed.hasOnly(['commentsCount', 'lastCommentMutation'])
+          && request.resource.data.lastCommentMutation is string
+          && matchesComment(postID, request.resource.data.lastCommentMutation))
+        || (changed.hasOnly(['participantsCount', 'meetupStatus'])
+          && matchesParticipant(postID, request.auth.uid));
+    }
+
+    match /communityItems/{postID} {
+      allow read: if signedIn();
+      allow create: if signedIn() && validNewPost(postID);
+      allow update: if signedIn() && validPostUpdate(postID);
+      allow delete: if signedIn() && own(resource.data.authorId) && !active(resource.data);
+
+      match /likes/{uid} {
+        allow get: if signedIn() && own(uid);
+        allow list: if signedIn() && isOwnerCleanup(postID);
+        allow create: if signedIn() && own(uid) && request.resource.data.userId == uid
+          && request.resource.data.createdAt is timestamp && matchesLike(postID);
+        allow delete: if signedIn() && (isOwnerCleanup(postID) || (own(uid) && matchesLike(postID)));
+      }
+
+      match /comments/{commentID} {
+        allow read: if signedIn() && get(postPath(postID)).data.type == 'post';
+        allow create: if signedIn() && own(request.resource.data.authorId)
+          && request.resource.data.authorName is string
+          && request.resource.data.content is string && request.resource.data.content.size() > 0
+          && request.resource.data.createdAt is timestamp && matchesComment(postID, commentID);
+        allow delete: if signedIn() && (isOwnerCleanup(postID)
+          || (own(resource.data.authorId) && matchesComment(postID, commentID)));
+      }
+
+      match /messages/{messageID} {
+        function canChat() {
+          let parent = get(postPath(postID)).data;
+          return parent.type == 'meetup' && active(parent)
+            && (own(parent.authorId) || confirmedBefore(participantPath(postID, request.auth.uid)));
+        }
+
+        allow read: if signedIn() && (canChat() || isOwnerCleanup(postID));
+        allow create: if signedIn() && canChat() && own(request.resource.data.authorId)
+          && request.resource.data.keys().hasOnly(['authorId', 'authorName', 'text', 'createdAt'])
+          && request.resource.data.authorName is string
+          && request.resource.data.text is string && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 2000 && request.resource.data.createdAt == request.time;
+        allow delete: if signedIn() && isOwnerCleanup(postID);
+      }
+
+      match /participants/{uid} {
+        function hostOnCreate() {
+          let path = postPath(postID);
+          let parent = getAfter(path).data;
+          return !exists(path) && own(parent.authorId) && parent.type == 'meetup'
+            && request.resource.data.status == 'confirmed';
+        }
+
+        function validParticipant() {
+          return own(uid) && request.resource.data.authorId == uid
+            && request.resource.data.status in ['confirmed', 'maybe'];
+        }
+
+        allow read: if signedIn() && get(postPath(postID)).data.type == 'meetup';
+        allow create: if signedIn() && validParticipant() && (hostOnCreate()
+          || (get(postPath(postID)).data.get('meetupStatus', 'open') != 'cancelled' && matchesParticipant(postID, uid)));
+        allow update: if signedIn() && validParticipant()
+          && get(postPath(postID)).data.get('meetupStatus', 'open') != 'cancelled'
+          && matchesParticipant(postID, uid);
+        allow delete: if signedIn() && (isOwnerCleanup(postID) || (own(uid) && matchesParticipant(postID, uid)));
+      }
+    }
+
+    match /communityImages/{imageID} {
+      allow get: if signedIn();
+      allow list: if signedIn() && own(resource.data.userID);
+      allow create: if signedIn() && own(request.resource.data.userID)
+        && request.resource.data.itemID is string
+        && request.resource.data.contentType == 'image/jpeg'
+        && request.resource.data.imageData is bytes
+        && request.resource.data.imageData.size() <= 850 * 1024
+        && own(getAfter(postPath(request.resource.data.itemID)).data.authorId)
+        && active(getAfter(postPath(request.resource.data.itemID)).data)
+        && imageID in getAfter(postPath(request.resource.data.itemID)).data.imageURLs;
+      allow delete: if signedIn() && own(resource.data.userID);
+    }
+
+    match /communityReports/{postID}/reporters/{uid} {
+      allow get: if signedIn() && own(uid);
+      allow create: if signedIn() && own(uid)
+        && request.resource.data.keys().hasOnly(['postID', 'authorID', 'reporterID', 'reason', 'createdAt'])
+        && request.resource.data.postID == postID && request.resource.data.reporterID == uid
+        && request.resource.data.authorID == get(postPath(postID)).data.authorId
+        && request.resource.data.authorID != uid && active(get(postPath(postID)).data)
+        && request.resource.data.reason in ['Spam', 'Assédio', 'Informação pessoal', 'Outro motivo']
+        && request.resource.data.createdAt == request.time;
+    }
+  }
+}

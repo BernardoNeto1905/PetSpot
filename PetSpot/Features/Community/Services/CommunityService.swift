@@ -8,28 +8,29 @@
 import Foundation
 import FirebaseAuth
 import FirebaseFirestore
+import UIKit
 
 enum CommunityService {
 
     private static let db = Firestore.firestore()
+    private static let pageSize = 20
 
     private static var itemsCollection: CollectionReference {
         db.collection("communityItems")
     }
 
-    // MARK: - Criar publicação
+    struct Page {
+        let items: [CommunityItem]
+        let nextCursor: DocumentSnapshot?
+    }
 
-    @discardableResult
-    static func addItem(_ newItem: CommunityItem) async throws -> CommunityItem {
-
-        guard let user = Auth.auth().currentUser else {
-            throw CommunityServiceError.notAuthenticated
-        }
-
+    @MainActor
+    static func addItem(_ newItem: CommunityItem, images: [UIImage]) async throws {
+        guard let user = Auth.auth().currentUser else { throw CommunityServiceError.notAuthenticated }
         try validateItem(newItem)
 
         let document = itemsCollection.document()
-
+        let batch = db.batch()
         var item = newItem
         item.id = document.documentID
         item.authorId = user.uid
@@ -37,133 +38,108 @@ enum CommunityService {
         item.likesCount = 0
         item.commentsCount = 0
         item.participantsCount = 0
+        item.imageURLs = try CommunityStorageService.shared.stageImages(images, for: document, uid: user.uid, in: batch)
+        item.imageURL = item.imageURLs.first
 
-        try await document.setData(item.firestoreData)
-        
-        if item.type == .meetup{
-            do{
-                try await CommunityParticipantService.setParticipation(
-                    itemID: document.documentID,
-                    status: .confirmed
-                )
-                
-                item.participantsCount = 1
-                
-                if let limit = item.maxParticipants,
-                   limit <= 1 {
-                    item.meetupStatus = .full
-                }
-            } catch {
-                try? await document.delete()
-                
-                throw error
-            }
+        if item.type == .meetup {
+            let host = CommunityParticipant(
+                id: user.uid, authorId: user.uid, authorName: item.authorName, status: .confirmed
+            )
+            item.participantsCount = 1
+            item.meetupStatus = item.maxParticipants == 1 ? .full : .open
+            batch.setData(host.firestoreData, forDocument: document.collection("participants").document(user.uid))
         }
 
-        return item
+        batch.setData(item.firestoreData, forDocument: document)
+        try await batch.commit()
     }
 
-    // MARK: - Carregar publicações
-
-    static func fetchItems() async throws -> [CommunityItem] {
-
-        guard Auth.auth().currentUser != nil else {
-            throw CommunityServiceError.notAuthenticated
-        }
-
-        let snapshot = try await itemsCollection
-            .order(by: "createdAt", descending: true)
-            .getDocuments()
-
-        return snapshot.documents.compactMap {
-            CommunityItem(id: $0.documentID, data: $0.data())
-        }
-    }
-
-    // MARK: - Atualizações em tempo real
-
-    @discardableResult
-    static func listenToItems(
-        onUpdate: @escaping (Result<[CommunityItem], Error>) -> Void
-    ) -> ListenerRegistration {
-
+    private static var orderedItems: Query {
         itemsCollection
             .order(by: "createdAt", descending: true)
-            .addSnapshotListener { snapshot, error in
-
-                if let error {
-                    DispatchQueue.main.async {
-                        onUpdate(.failure(error))
-                    }
-                    return
-                }
-
-                let items = snapshot?.documents.compactMap {
-                    CommunityItem(id: $0.documentID, data: $0.data())
-                } ?? []
-
-                DispatchQueue.main.async {
-                    onUpdate(.success(items))
-                }
-            }
+            .order(by: FieldPath.documentID(), descending: true)
     }
 
-    // MARK: - Atualizar publicação
+    static func fetchPage(after cursor: DocumentSnapshot? = nil) async throws -> Page {
+        var query = orderedItems.limit(to: pageSize)
+        if let cursor { query = query.start(afterDocument: cursor) }
+        let snapshot = try await query.getDocuments()
+        return Page(
+            items: snapshot.documents.compactMap { CommunityItem(id: $0.documentID, data: $0.data()) },
+            nextCursor: snapshot.documents.count == pageSize ? snapshot.documents.last : nil
+        )
+    }
 
-    static func updateItem(_ item: CommunityItem) async throws {
-
-        guard let user = Auth.auth().currentUser else {
-            throw CommunityServiceError.notAuthenticated
+    static func listenToLoadedItems(
+        through cursor: DocumentSnapshot?,
+        loadedCount: Int,
+        receive: @escaping (Page) -> Void
+    ) -> ListenerRegistration {
+        let limit = max(pageSize, ((loadedCount + pageSize - 1) / pageSize) * pageSize)
+        let query = cursor.map { orderedItems.end(atDocument: $0) } ?? orderedItems.limit(to: limit)
+        return query.addSnapshotListener(includeMetadataChanges: true) { snapshot, error in
+            guard error == nil, let snapshot, !snapshot.metadata.isFromCache else { return }
+            receive(Page(
+                items: snapshot.documents.compactMap { CommunityItem(id: $0.documentID, data: $0.data()) },
+                nextCursor: cursor ?? (snapshot.documents.count == limit ? snapshot.documents.last : nil)
+            ))
         }
+    }
 
+    static func listenToItem(id: String, receive: @escaping (CommunityItem?) -> Void) -> ListenerRegistration {
+        itemsCollection.document(id).addSnapshotListener { snapshot, error in
+            guard error == nil, let snapshot, snapshot.exists || !snapshot.metadata.isFromCache else { return }
+            receive(snapshot.data().flatMap { CommunityItem(id: id, data: $0) })
+        }
+    }
+
+    static func updateItem(_ item: CommunityItem, comparedTo original: CommunityItem) async throws {
+        guard let user = Auth.auth().currentUser else { throw CommunityServiceError.notAuthenticated }
+        guard user.uid == item.authorId, item.id == original.id else { throw CommunityServiceError.unauthorized }
         try validateItem(item)
 
+        var changes: [String: Any] = [:]
+        if item.content != original.content { changes["content"] = item.content }
+        if item.petDescription != original.petDescription { changes["petDescription"] = item.petDescription as Any? ?? NSNull() }
+        if item.title != original.title { changes["title"] = item.title as Any? ?? NSNull() }
+        if item.contact != original.contact { changes["contact"] = item.contact as Any? ?? NSNull() }
+        if item.location != original.location { changes["location"] = item.location as Any? ?? NSNull() }
+        if item.latitude != original.latitude { changes["latitude"] = item.latitude as Any? ?? NSNull() }
+        if item.longitude != original.longitude { changes["longitude"] = item.longitude as Any? ?? NSNull() }
+        guard !changes.isEmpty else { return }
+        let fields = changes
         let document = itemsCollection.document(item.id)
-        let snapshot = try await document.getDocument()
-
-        guard
-            let data = snapshot.data(),
-            let authorId = data["authorId"] as? String
-        else {
-            throw CommunityServiceError.itemNotFound
+        _ = try await db.runTransaction { transaction, errorPointer -> Any? in
+            do {
+                let snapshot = try transaction.getDocument(document)
+                guard snapshot.exists, snapshot.get("isDeleting") as? Bool != true else {
+                    throw CommunityServiceError.itemNotFound
+                }
+                guard snapshot.get("authorId") as? String == user.uid else {
+                    throw CommunityServiceError.unauthorized
+                }
+                transaction.updateData(fields, forDocument: document)
+            } catch {
+                errorPointer?.pointee = error as NSError
+            }
+            return nil
         }
-
-        guard authorId == user.uid else {
-            throw CommunityServiceError.unauthorized
-        }
-
-        var updatedItem = item
-
-        // Preservar contagens e dados controlados por outros serviços.
-        updatedItem.likesCount = data["likesCount"] as? Int ?? 0
-        updatedItem.commentsCount = data["commentsCount"] as? Int ?? 0
-        updatedItem.participantsCount = data["participantsCount"] as? Int ?? 0
-
-        try await document.setData(updatedItem.firestoreData)
     }
 
-    // MARK: - Apagar publicação
-
     static func deleteItem(_ item: CommunityItem) async throws {
-
-        guard let user = Auth.auth().currentUser else {
-            throw CommunityServiceError.notAuthenticated
-        }
-
+        guard let user = Auth.auth().currentUser else { throw CommunityServiceError.notAuthenticated }
         let document = itemsCollection.document(item.id)
-        let snapshot = try await document.getDocument()
+        let snapshot = try await document.getDocument(source: .server)
+        guard snapshot.exists else { return }
+        guard snapshot.get("authorId") as? String == user.uid else { throw CommunityServiceError.unauthorized }
 
-        guard
-            let data = snapshot.data(),
-            let authorId = data["authorId"] as? String
-        else {
-            throw CommunityServiceError.itemNotFound
+        try await document.updateData(["isDeleting": true])
+        let collections = item.type == .meetup ? ["messages", "participants"] : (item.type == .post ? ["comments", "likes"] : [])
+        for collection in collections {
+            try await FirestoreDeletion.removeDocuments(matching: document.collection(collection))
         }
-
-        guard authorId == user.uid else {
-            throw CommunityServiceError.unauthorized
-        }
-
+        let legacyIDs = (snapshot.get("imageURLs") as? [String] ?? []) + [snapshot.get("imageURL") as? String].compactMap { $0 }
+        try await CommunityStorageService.shared.deleteImages(for: item.id, uid: user.uid, legacyIDs: legacyIDs)
         try await document.delete()
     }
 
@@ -189,9 +165,7 @@ enum CommunityService {
 
             let requiredFields = [
                 item.petName,
-                item.petDescription,
-                item.location,
-                item.contact
+                item.petDescription
             ]
 
             guard requiredFields.allSatisfy({
@@ -208,16 +182,11 @@ enum CommunityService {
                 in: .whitespacesAndNewlines
             ) ?? ""
 
-            let location = item.location?.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            ) ?? ""
-
             guard
                 !title.isEmpty,
                 !item.content.trimmingCharacters(
                     in: .whitespacesAndNewlines
                 ).isEmpty,
-                !location.isEmpty,
                 item.meetupDate != nil,
                 !item.acceptedSpecies.isEmpty
             else {
@@ -266,7 +235,7 @@ enum CommunityServiceError: LocalizedError {
             return "Preenche as informações obrigatórias do aviso."
 
         case .missingMeetupInformation:
-            return "Preenche o título, descrição, localização, data e animais aceites."
+            return "Preenche o título, descrição, data e animais aceites."
 
         case .invalidParticipantLimit:
             return "O limite de participantes tem de ser superior a zero."

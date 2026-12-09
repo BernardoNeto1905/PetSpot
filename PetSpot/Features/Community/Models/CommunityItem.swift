@@ -73,6 +73,7 @@ enum MeetupParticipationStatus: String, CaseIterable {
 struct CommunityItem: Identifiable, Equatable {
 
     var id: String
+    var isDeleting = false
 
     var type: CommunityItemType
     var category: CommunityCategory
@@ -193,6 +194,7 @@ struct CommunityItem: Identifiable, Equatable {
         }
 
         self.id = id
+        self.isDeleting = data["isDeleting"] as? Bool ?? false
         self.type = type
         self.category = category
         self.authorId = authorId

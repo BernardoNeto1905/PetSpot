@@ -10,6 +10,12 @@ import FirebaseAuth
 import FirebaseFirestore
 
 struct CommunityCommentsView: View {
+    @EnvironmentObject private var moderation: CommunityModeration
+
+    private var visibleComments: [CommunityComment] {
+        comments.filter { !moderation.isBlocked($0.authorId) }
+    }
+
 
     let item: CommunityItem
 
@@ -73,7 +79,7 @@ struct CommunityCommentsView: View {
                 ProgressView("A carregar comentários...")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            } else if comments.isEmpty {
+            } else if visibleComments.isEmpty {
 
                 emptyState
 
@@ -82,7 +88,7 @@ struct CommunityCommentsView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
 
-                        ForEach(comments) { comment in
+                        ForEach(visibleComments) { comment in
 
                             CommunityCommentRowView(
                                 comment: comment,

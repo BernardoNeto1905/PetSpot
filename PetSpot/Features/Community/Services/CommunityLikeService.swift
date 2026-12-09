@@ -43,6 +43,7 @@ enum CommunityLikeService {
 
                     guard
                         let data = parentSnapshot.data(),
+                        data["isDeleting"] as? Bool != true,
                         let type = data["type"] as? String,
                         type == CommunityItemType.post.rawValue
                     else {

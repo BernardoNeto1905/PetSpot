@@ -11,8 +11,7 @@ import FirebaseAuth
 
 struct CommunityPostFormView: View {
 
-    @AppStorage("currentUserName")
-    private var currentUserName = "Utilizador"
+    @EnvironmentObject private var profile: UserProfileStore
 
     let onSubmit: (CommunityItem, [UIImage]) -> Void
 
@@ -259,7 +258,7 @@ struct CommunityPostFormView: View {
             type: .post,
             category: selectedCategory,
             authorId: user.uid,
-            authorName: currentUserName,
+            authorName: profile.displayName,
             content: content.trimmingCharacters(
                 in: .whitespacesAndNewlines
             ),

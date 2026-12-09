@@ -7,43 +7,30 @@
 //
 
 import SwiftUI
-import FirebaseAuth
-import FirebaseFirestore
+import PhotosUI
 
 struct ProfileView: View {
-    @Binding var isAuthenticated: Bool
+    @EnvironmentObject private var profile: UserProfileStore
 
-    @AppStorage("currentUserName")
-    private var currentUserName = "Utilizador"
+    @State private var showPhotoOptions = false
+    @State private var showCamera = false
+    @State private var showPhotoLibrary = false
+    @State private var selectedPhoto: PhotosPickerItem?
 
-   @AppStorage("currentUserID")
-    private var currentUserID = ""
+    @State private var showDeletePhotoConfirmation = false
+    @State private var isSavingPhoto = false
+    @State private var photoError: String?
 
-    @State private var pets: [Pet] = []
     @State private var showLogoutConfirmation = false
-    @State private var showAddPetSheet = false
     @State private var errorMessage: String?
-    @State private var isLoading = false
     @State private var showEditProfile = false
+    @State private var showBlockedUsers = false
 
     private let petSpotGreen = Color(
         red: 0.0,
         green: 0.68,
         blue: 0.42
     )
-
-    private var userDisplayName: String {
-        let name = currentUserName.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        )
-
-        if !name.isEmpty && name != "Utilizador" {
-            return name
-        }
-
-        return Auth.auth().currentUser?.displayName
-            ?? "Utilizador"
-    }
 
     var body: some View {
         NavigationStack {
@@ -73,20 +60,39 @@ struct ProfileView: View {
 
                     // Cartão do utilizador
                     HStack(spacing: 16) {
-                        Image(systemName: "person.crop.circle.fill")
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 70, height: 70)
-                            .clipShape(Circle())
-                            .foregroundColor(.gray.opacity(0.6))
+                        Button {
+                            showPhotoOptions = true
+                        } label: {
+                            ZStack(alignment: .bottomTrailing) {
+
+                                ProfileAvatar(image: profile.image, size: 76)
+
+                                if isSavingPhoto {
+                                    ProgressView()
+                                        .tint(.white)
+                                        .padding(5)
+                                        .background(petSpotGreen, in: Circle())
+                                } else {
+                                    Image(systemName: "camera.fill")
+                                        .font(.system(size: 12, weight: .bold))
+                                        .foregroundStyle(.white)
+                                        .padding(7)
+                                        .background(petSpotGreen, in: Circle())
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Alterar fotografia de perfil")
+                        .disabled(isSavingPhoto || !profile.isReady)
 
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(userDisplayName)
+                            Text(profile.displayName)
                                 .font(.system(size: 22, weight: .bold))
 
                             Button("Editar perfil") {
                                 showEditProfile = true
                             }
+                            .disabled(!profile.isReady)
                             .font(.system(size: 14, weight: .bold))
                             .foregroundColor(petSpotGreen)
                             .padding(.top, 2)
@@ -105,6 +111,16 @@ struct ProfileView: View {
                     )
                     .padding(.horizontal)
 
+                    if let message = profile.loadError {
+                        VStack {
+                            Text(message)
+                            Button("Tentar novamente") { profile.startListening() }
+                        }
+                        .padding(.horizontal)
+                    } else if !profile.isReady {
+                        ProgressView("A carregar perfil…")
+                    }
+
                     // A minha conta
                     VStack(alignment: .leading, spacing: 12) {
                         Text("A minha conta")
@@ -116,37 +132,20 @@ struct ProfileView: View {
                                 subtitle: "Nome e contactos",
                                 icon: "person.fill",
                                 iconBgColor: Color.green.opacity(0.15),
-                                iconColor: .green
+                                iconColor: .green,
+                                action: { showEditProfile = true }
                             )
+                            .disabled(!profile.isReady)
 
                             Divider().padding(.leading, 64)
 
                             ProfileMenuRow(
-                                title: "Notificações",
-                                subtitle: "Lembretes e cuidados",
-                                icon: "bell.fill",
-                                iconBgColor: Color.orange.opacity(0.15),
-                                iconColor: .orange
-                            )
-
-                            Divider().padding(.leading, 64)
-
-                            ProfileMenuRow(
-                                title: "Privacidade e segurança",
-                                subtitle: "Protege a tua conta",
-                                icon: "checkmark.shield.fill",
+                                title: "Utilizadores bloqueados",
+                                subtitle: "Gerir bloqueios da Comunidade",
+                                icon: "person.slash",
                                 iconBgColor: Color.teal.opacity(0.15),
-                                iconColor: .teal
-                            )
-
-                            Divider().padding(.leading, 64)
-
-                            ProfileMenuRow(
-                                title: "Ajuda e apoio",
-                                subtitle: "Estamos aqui para ajudar",
-                                icon: "questionmark.circle.fill",
-                                iconBgColor: Color.mint.opacity(0.15),
-                                iconColor: .mint
+                                iconColor: .teal,
+                                action: { showBlockedUsers = true }
                             )
                         }
                         .background(Color(.systemBackground))
@@ -195,21 +194,84 @@ struct ProfileView: View {
                     .ignoresSafeArea()
             )
             .toolbar(.hidden, for: .navigationBar)
-            .task {
-                await loadProfile()
+            .confirmationDialog(
+                "Fotografia de perfil",
+                isPresented: $showPhotoOptions,
+                titleVisibility: .visible
+            ) {
+
+                Button("Tirar fotografia") {
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        showCamera = true
+                    } else {
+                        photoError = "A câmara não está disponível neste dispositivo."
+                    }
+                }
+
+                Button("Escolher da galeria") {
+                    showPhotoLibrary = true
+                }
+
+                if profile.image != nil {
+                    Button("Remover fotografia", role: .destructive) {
+                        showDeletePhotoConfirmation = true
+                    }
+                }
+
+                Button("Cancelar", role: .cancel) {}
             }
-            .refreshable {
-                await loadProfile()
-            }
-            .sheet(isPresented: $showAddPetSheet) {
-                AddPetView()
-            }
-            .sheet(isPresented: $showEditProfile) {
-                EditProfileView { updatedName, updatedEmail in
-                    currentUserName = updatedName
+            .sheet(isPresented: $showCamera) {
+                CameraPicker { image in
+                    Task {
+                        await saveProfilePhoto(image)
+                    }
                 }
             }
-            
+            .photosPicker(
+                isPresented: $showPhotoLibrary,
+                selection: $selectedPhoto,
+                matching: .images
+            )
+            .onChange(of: selectedPhoto) { _, newValue in
+                guard let newValue else { return }
+
+                Task {
+                    await loadSelectedPhoto(newValue)
+                }
+            }
+            .confirmationDialog(
+                "Remover fotografia?",
+                isPresented: $showDeletePhotoConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button("Remover", role: .destructive) {
+                    Task {
+                        await deleteProfilePhoto()
+                    }
+                }
+
+                Button("Cancelar", role: .cancel) {}
+            }
+            .alert(
+                "Fotografia",
+                isPresented: Binding(
+                    get: { photoError != nil },
+                    set: { if !$0 { photoError = nil } }
+                )
+            ) {
+                Button("OK", role: .cancel) {
+                    photoError = nil
+                }
+            } message: {
+                Text(photoError ?? "")
+            }
+            .sheet(isPresented: $showBlockedUsers) {
+                BlockedUsersView()
+            }
+            .sheet(isPresented: $showEditProfile) {
+                EditProfileView()
+            }
+
             .alert(
                 "Terminar sessão",
                 isPresented: $showLogoutConfirmation
@@ -239,44 +301,56 @@ struct ProfileView: View {
         }
     }
 
-    // MARK: - Carregar perfil e animais do Firebase
+    // MARK: - Guardar fotografia
 
     @MainActor
-    private func loadProfile() async {
-        guard let user = Auth.auth().currentUser else {
-            return
-        }
+    private func saveProfilePhoto(_ image: UIImage) async {
 
-        isLoading = true
-        defer { isLoading = false }
-
-        currentUserID = user.uid
-
-        if let displayName = user.displayName,
-           !displayName.isEmpty {
-            currentUserName = displayName
-        }
+        isSavingPhoto = true
+        defer { isSavingPhoto = false }
 
         do {
-            // Carregar animais da conta autenticada.
-            pets = try await PetService.fetchPets()
-
-            // Tentar obter o nome guardado no perfil Firestore.
-            let document = try await Firestore.firestore()
-                .collection("users")
-                .document(user.uid)
-                .getDocument()
-
-            if let data = document.data(),
-               let name = data["name"] as? String,
-               !name.trimmingCharacters(
-                    in: .whitespacesAndNewlines
-               ).isEmpty {
-                currentUserName = name
-            }
+            try await profile.savePhoto(image)
         } catch {
-            errorMessage =
-                "Não foi possível carregar todos os dados do perfil: "
+            photoError = "Não foi possível guardar a fotografia: "
+                + error.localizedDescription
+        }
+    }
+
+    // MARK: - Escolher fotografia da galeria
+
+    @MainActor
+    private func loadSelectedPhoto(_ item: PhotosPickerItem) async {
+        defer { selectedPhoto = nil }
+
+        isSavingPhoto = true
+        defer { isSavingPhoto = false }
+
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self),
+                  let image = UIImage(data: data) else {
+                photoError = "Não foi possível carregar a fotografia."
+                return
+            }
+
+            try await profile.savePhoto(image)
+        } catch {
+            photoError = "Não foi possível guardar a fotografia: "
+                + error.localizedDescription
+        }
+    }
+
+    // MARK: - Remover fotografia
+
+    @MainActor
+    private func deleteProfilePhoto() async {
+        isSavingPhoto = true
+        defer { isSavingPhoto = false }
+
+        do {
+            try await profile.deletePhoto()
+        } catch {
+            photoError = "Não foi possível remover a fotografia: "
                 + error.localizedDescription
         }
     }
@@ -285,12 +359,7 @@ struct ProfileView: View {
 
     private func logout() {
         do {
-            try Auth.auth().signOut()
-
-            currentUserID = ""
-            currentUserName = "Utilizador"
-            isAuthenticated = false
-            pets = []
+            try FirebaseAuthService.logout()
         } catch {
             errorMessage =
                 "Não foi possível terminar a sessão: "
@@ -307,11 +376,10 @@ struct ProfileMenuRow: View {
     let icon: String
     let iconBgColor: Color
     let iconColor: Color
+    var action: (() -> Void)?
 
     var body: some View {
-        Button(action: {
-            // Implementar a navegação de cada opção futuramente.
-        }) {
+        Button(action: { action?() }) {
             HStack(spacing: 14) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 12)
@@ -343,5 +411,6 @@ struct ProfileMenuRow: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(action == nil)
     }
 }

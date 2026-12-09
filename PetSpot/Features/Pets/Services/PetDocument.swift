@@ -102,11 +102,24 @@ enum PetDocumentService {
             petID: pet.id
         ).document()
 
-        try await document.setData([
+        let fields: [String: Any] = [
             "name": name,
             "pdfData": data,
             "createdAt": FieldValue.serverTimestamp()
-        ])
+        ]
+        let petReference = db.collection("users").document(userID).collection("pets").document(pet.id)
+        _ = try await db.runTransaction { transaction, errorPointer -> Any? in
+            do {
+                let snapshot = try transaction.getDocument(petReference)
+                guard snapshot.exists, snapshot.get("isDeleting") as? Bool != true else {
+                    throw PetServiceError.unavailable
+                }
+                transaction.setData(fields, forDocument: document)
+            } catch {
+                errorPointer?.pointee = error as NSError
+            }
+            return nil
+        }
     }
 
     static func deleteDocument(

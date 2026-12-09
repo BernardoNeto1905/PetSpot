@@ -63,7 +63,7 @@ struct CommunityMeetupCardView: View {
     var body: some View {
         
         NavigationLink {
-            CommunityMeetupDetailView(item: item)
+            CommunityItemDetailView(item: item)
         } label: {
 
             VStack(alignment: .leading, spacing: 14) {

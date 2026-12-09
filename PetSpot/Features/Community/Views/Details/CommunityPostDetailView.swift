@@ -6,22 +6,11 @@
 //
 
 import SwiftUI
-import FirebaseAuth
 
 struct CommunityPostDetailView: View {
 
     let item: CommunityItem
     
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var showingDeleteConfirmation = false
-    @State private var deleteError: String?
-    @State private var isDeleting = false
-
-    private var isAuthor: Bool {
-        Auth.auth().currentUser?.uid == item.authorId
-    }
-
     private var photos: [String] {
         if !item.imageURLs.isEmpty {
             return item.imageURLs
@@ -53,46 +42,6 @@ struct CommunityPostDetailView: View {
         .navigationTitle("Publicação")
         .navigationBarTitleDisplayMode(.inline)
         
-        .toolbar {
-            if isAuthor {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingDeleteConfirmation = true
-                    } label: {
-                        Image(systemName: "trash")
-                            .foregroundStyle(.red)
-                    }
-                    .disabled(isDeleting)
-                }
-            }
-        }
-        
-        .confirmationDialog(
-            "Apagar publicação?",
-            isPresented: $showingDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Apagar publicação", role: .destructive) {
-                deletePublication()
-            }
-
-            Button("Cancelar", role: .cancel) { }
-        } message: {
-            Text("Esta ação é permanente e a publicação será removida da comunidade.")
-        }
-        .alert(
-            "Erro ao apagar",
-            isPresented: Binding(
-                get: { deleteError != nil },
-                set: { if !$0 { deleteError = nil } }
-            )
-        ) {
-            Button("OK", role: .cancel) {
-                deleteError = nil
-            }
-        } message: {
-            Text(deleteError ?? "Não foi possível apagar a publicação.")
-        }
     }
 
     // MARK: - Autor
@@ -205,26 +154,4 @@ struct CommunityPostDetailView: View {
     }
 
     
-    // MARK: - Apagar publicação
-
-    private func deletePublication() {
-
-        guard isAuthor else {
-            deleteError = "Não tens autorização para apagar esta publicação."
-            return
-        }
-
-        isDeleting = true
-
-        Task {
-            do {
-                try await CommunityService.deleteItem(item)
-                dismiss()
-            } catch {
-                deleteError = error.localizedDescription
-            }
-
-            isDeleting = false
-        }
-    }
 }

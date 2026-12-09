@@ -48,9 +48,8 @@ enum PetService {
             userId: userId
         )
 
-        try petsCollection(for: userId)
-            .document(pet.id)
-            .setData(from: pet)
+        let fields = try Firestore.Encoder().encode(pet)
+        try await petsCollection(for: userId).document(pet.id).setData(fields)
 
         return pet
     }
@@ -82,9 +81,20 @@ enum PetService {
             throw PetServiceError.unauthorized
         }
 
-        try petsCollection(for: userId)
-            .document(pet.id)
-            .setData(from: pet)
+        let reference = petsCollection(for: userId).document(pet.id)
+        let fields = try Firestore.Encoder().encode(pet)
+        _ = try await db.runTransaction { transaction, errorPointer -> Any? in
+            do {
+                let snapshot = try transaction.getDocument(reference)
+                guard snapshot.exists, snapshot.get("isDeleting") as? Bool != true else {
+                    throw PetServiceError.unavailable
+                }
+                transaction.setData(fields, forDocument: reference)
+            } catch {
+                errorPointer?.pointee = error as NSError
+            }
+            return nil
+        }
     }
 
     // MARK: - Eliminar animal
@@ -99,9 +109,10 @@ enum PetService {
             throw PetServiceError.unauthorized
         }
 
-        try await petsCollection(for: userId)
-            .document(pet.id)
-            .delete()
+        let reference = petsCollection(for: userId).document(pet.id)
+        try await reference.updateData(["isDeleting": true])
+        try await FirestoreDeletion.removeDocuments(matching: reference.collection("documents"))
+        try await reference.delete()
     }
 }
 
@@ -111,11 +122,14 @@ enum PetServiceError: LocalizedError {
 
     case notAuthenticated
     case unauthorized
+    case unavailable
 
     var errorDescription: String? {
         switch self {
         case .notAuthenticated:
             return "Não existe nenhum utilizador autenticado."
+        case .unavailable:
+            return "Este animal já foi apagado ou está a ser eliminado."
         case .unauthorized:
             return "Não tens autorização para alterar este animal."
         }

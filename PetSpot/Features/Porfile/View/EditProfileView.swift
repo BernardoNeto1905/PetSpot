@@ -7,19 +7,20 @@
 
 import SwiftUI
 import FirebaseAuth
-import FirebaseFirestore
 
 struct EditProfileView: View {
     @Environment(\.dismiss) private var dismiss
 
-    let onProfileUpdated: (String, String) -> Void
+    @EnvironmentObject private var profile: UserProfileStore
 
     @State private var name = ""
     @State private var email = ""
+    @State private var phoneNumber = ""
+    @State private var initialName = ""
+    @State private var initialPhone = ""
 
     @State private var isLoading = false
     @State private var errorMessage: String?
-    @State private var successMessage: String?
 
     private let petSpotGreen = Color(
         red: 0.0,
@@ -27,20 +28,12 @@ struct EditProfileView: View {
         blue: 0.42
     )
 
-    private var currentEmail: String {
-        Auth.auth().currentUser?.email ?? ""
-    }
-
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     VStack(spacing: 12) {
-                        Image(systemName: "person.crop.circle.fill")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 90, height: 90)
-                            .foregroundStyle(petSpotGreen)
+                        ProfileAvatar(image: profile.image, size: 90)
 
                         Text("Editar perfil")
                             .font(.title2.bold())
@@ -60,11 +53,13 @@ struct EditProfileView: View {
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled()
 
-                    TextField("Endereço de email", text: $email)
-                        .textContentType(.emailAddress)
-                        .keyboardType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                    TextField("Telefone (opcional)", text: $phoneNumber)
+                        .textContentType(.telephoneNumber)
+                        .keyboardType(.phonePad)
+
+                    if !email.isEmpty {
+                        LabeledContent("Email da conta", value: email)
+                    }
                 }
 
                 Section {
@@ -94,13 +89,6 @@ struct EditProfileView: View {
                     .disabled(isLoading)
                     .listRowBackground(Color.clear)
                 }
-
-                if let successMessage {
-                    Section {
-                        Text(successMessage)
-                            .foregroundStyle(.green)
-                    }
-                }
             }
             .navigationTitle("Editar perfil")
             .navigationBarTitleDisplayMode(.inline)
@@ -115,6 +103,7 @@ struct EditProfileView: View {
             .task {
                 loadCurrentProfile()
             }
+            .interactiveDismissDisabled(isLoading)
             .alert(
                 "Não foi possível guardar",
                 isPresented: Binding(
@@ -134,12 +123,15 @@ struct EditProfileView: View {
     // MARK: - Carregar dados atuais
 
     private func loadCurrentProfile() {
-        guard let user = Auth.auth().currentUser else {
+        guard let user = Auth.auth().currentUser, user.uid == profile.uid else {
             errorMessage = "Não existe uma sessão iniciada."
             return
         }
 
-        name = user.displayName ?? ""
+        initialName = profile.displayName
+        name = initialName
+        initialPhone = profile.phoneNumber ?? ""
+        phoneNumber = initialPhone
         email = user.email ?? ""
     }
 
@@ -147,7 +139,7 @@ struct EditProfileView: View {
 
     @MainActor
     private func saveProfile() async {
-        guard let user = Auth.auth().currentUser else {
+        guard let user = Auth.auth().currentUser, user.uid == profile.uid else {
             errorMessage = "Não existe uma sessão iniciada."
             return
         }
@@ -156,18 +148,8 @@ struct EditProfileView: View {
             in: .whitespacesAndNewlines
         )
 
-        let cleanEmail = email.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        ).lowercased()
-
         guard !cleanName.isEmpty else {
             errorMessage = "Introduz o teu nome."
-            return
-        }
-
-        guard cleanEmail.contains("@"),
-              cleanEmail.contains(".") else {
-            errorMessage = "Introduz um endereço de email válido."
             return
         }
 
@@ -175,57 +157,24 @@ struct EditProfileView: View {
         defer { isLoading = false }
 
         do {
-            // Atualizar o nome no Firebase Authentication.
-            let profileChange = user.createProfileChangeRequest()
-            profileChange.displayName = cleanName
-            try await profileChange.commitChanges()
+            let phone = phoneNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+            let nameChanged = cleanName != initialName
+            try await profile.updateDetails(
+                name: nameChanged ? cleanName : nil,
+                phoneNumber: phone != initialPhone ? phone : nil
+            )
+            initialName = cleanName
+            initialPhone = phone
 
-            // Atualizar o email, apenas se tiver sido alterado.
-            if cleanEmail != (user.email ?? "").lowercased() {
-                try await user.updateEmail(to: cleanEmail)
+            if nameChanged && user.displayName != cleanName {
+                let change = user.createProfileChangeRequest()
+                change.displayName = cleanName
+                try? await change.commitChanges()
             }
-
-            // Atualizar os dados guardados no Firestore.
-            try await Firestore.firestore()
-                .collection("users")
-                .document(user.uid)
-                .setData([
-                    "name": cleanName,
-                    "email": cleanEmail
-                ], merge: true)
-
-            // Informar o perfil principal das alterações.
-            onProfileUpdated(cleanName, cleanEmail)
 
             dismiss()
         } catch {
-            errorMessage = friendlyErrorMessage(error)
+            errorMessage = error.localizedDescription
         }
-    }
-
-    // MARK: - Mensagens de erro
-
-    private func friendlyErrorMessage(_ error: Error) -> String {
-        let nsError = error as NSError
-
-        if nsError.domain == AuthErrorDomain,
-           nsError.code == AuthErrorCode.requiresRecentLogin.rawValue {
-            return """
-            Por segurança, tens de iniciar sessão novamente \
-            antes de alterar o email.
-            """
-        }
-
-        if nsError.domain == AuthErrorDomain,
-           nsError.code == AuthErrorCode.emailAlreadyInUse.rawValue {
-            return "Este endereço de email já está associado a outra conta."
-        }
-
-        if nsError.domain == AuthErrorDomain,
-           nsError.code == AuthErrorCode.invalidEmail.rawValue {
-            return "O endereço de email não é válido."
-        }
-
-        return error.localizedDescription
     }
 }

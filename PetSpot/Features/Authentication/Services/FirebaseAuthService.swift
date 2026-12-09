@@ -8,7 +8,6 @@
 
 import Foundation
 import FirebaseAuth
-import FirebaseFirestore
 
 @MainActor
 enum FirebaseAuthService {
@@ -44,16 +43,11 @@ enum FirebaseAuthService {
 
         let changeRequest = user.createProfileChangeRequest()
         changeRequest.displayName = cleanName
-        try await changeRequest.commitChanges()
 
-        try await Firestore.firestore()
-            .collection("users")
-            .document(user.uid)
-            .setData([
-                "name": cleanName,
-                "email": cleanEmail,
-                "createdAt": FieldValue.serverTimestamp()
-            ])
+        // A sessão fica disponível mesmo que o perfil precise de ser recuperado.
+        // O observador em Perfil mostra o erro e permite repetir a operação.
+        try? await changeRequest.commitChanges()
+        try? await FirestoreUser.ensureProfile(uid: user.uid, name: cleanName, email: cleanEmail)
         return user
     }
 
@@ -71,6 +65,18 @@ enum FirebaseAuthService {
         return result.user
     }
 
+    static func sendPasswordReset(email: String) async throws {
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !address.isEmpty else { throw AuthValidationError.emptyEmail }
+
+        do {
+            try await Auth.auth().sendPasswordReset(withEmail: address)
+        } catch let error as NSError where error.domain == AuthErrorDomain &&
+            error.code == AuthErrorCode.userNotFound.rawValue {
+            // A mensagem apresentada é a mesma para qualquer endereço válido.
+        }
+    }
+
     static func logout() throws {
         try Auth.auth().signOut()
     }
@@ -78,12 +84,15 @@ enum FirebaseAuthService {
 
 enum AuthValidationError: LocalizedError {
     case emptyName
+    case emptyEmail
     case weakPassword
 
     var errorDescription: String? {
         switch self {
         case .emptyName:
             return "Introduz o teu nome."
+        case .emptyEmail:
+            return "Introduz o teu endereço de email."
         case .weakPassword:
             return "A palavra-passe deve ter pelo menos 8 caracteres."
         }

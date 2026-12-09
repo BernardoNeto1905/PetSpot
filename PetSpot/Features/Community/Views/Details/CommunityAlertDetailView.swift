@@ -6,22 +6,11 @@
 //
 
 import SwiftUI
-import FirebaseAuth
 
 struct CommunityAlertDetailView: View {
 
     let item: CommunityItem
     
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var showingDeleteConfirmation = false
-    @State private var deleteError: String?
-    @State private var isDeleting = false
-
-    private var isAuthor: Bool {
-        Auth.auth().currentUser?.uid == item.authorId
-    }
-
     private var photos: [String] {
         if !item.imageURLs.isEmpty {
             return item.imageURLs
@@ -50,7 +39,7 @@ struct CommunityAlertDetailView: View {
 
                 locationSection
 
-                contactSection
+                if item.contact != nil { contactSection }
 
                 if !photos.isEmpty {
                     imageSection
@@ -63,46 +52,6 @@ struct CommunityAlertDetailView: View {
         .navigationTitle("Aviso")
         .navigationBarTitleDisplayMode(.inline)
         
-        .toolbar {
-            if isAuthor {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingDeleteConfirmation = true
-                    } label: {
-                        Image(systemName: "trash")
-                            .foregroundStyle(.red)
-                    }
-                    .disabled(isDeleting)
-                }
-            }
-        }
-        
-        .confirmationDialog(
-            "Apagar aviso?",
-            isPresented: $showingDeleteConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button("Apagar aviso", role: .destructive) {
-                deletePublication()
-            }
-
-            Button("Cancelar", role: .cancel) { }
-        } message: {
-            Text("Esta ação é permanente e o aviso será removido da comunidade.")
-        }
-        .alert(
-            "Erro ao apagar",
-            isPresented: Binding(
-                get: { deleteError != nil },
-                set: { if !$0 { deleteError = nil } }
-            )
-        ) {
-            Button("OK", role: .cancel) {
-                deleteError = nil
-            }
-        } message: {
-            Text(deleteError ?? "Não foi possível apagar o aviso.")
-        }
     }
 
     // MARK: - Cabeçalho
@@ -354,26 +303,4 @@ struct CommunityAlertDetailView: View {
         }
     }
     
-    // MARK: - Apagar aviso
-
-    private func deletePublication() {
-
-        guard isAuthor else {
-            deleteError = "Não tens autorização para apagar este aviso."
-            return
-        }
-
-        isDeleting = true
-
-        Task {
-            do {
-                try await CommunityService.deleteItem(item)
-                dismiss()
-            } catch {
-                deleteError = error.localizedDescription
-            }
-
-            isDeleting = false
-        }
-    }
 }

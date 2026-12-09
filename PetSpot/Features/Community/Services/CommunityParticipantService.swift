@@ -75,7 +75,7 @@ enum CommunityParticipantService {
             // Ler o encontro.
             let meetupSnapshot = try transaction.getDocument(meetupRef)
 
-            guard let meetupData = meetupSnapshot.data() else {
+            guard let meetupData = meetupSnapshot.data(), meetupData["isDeleting"] as? Bool != true else {
                 throw CommunityParticipantServiceError.meetupNotFound
             }
 
@@ -185,7 +185,7 @@ enum CommunityParticipantService {
 
             let meetupSnapshot = try transaction.getDocument(meetupRef)
 
-            guard let meetupData = meetupSnapshot.data() else {
+            guard let meetupData = meetupSnapshot.data(), meetupData["isDeleting"] as? Bool != true else {
                 throw CommunityParticipantServiceError.meetupNotFound
             }
 

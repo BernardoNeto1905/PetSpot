@@ -11,8 +11,7 @@ import FirebaseAuth
 
 struct CommunityAlertFormView: View {
 
-    @AppStorage("currentUserName")
-    private var currentUserName = "Utilizador"
+    @EnvironmentObject private var profile: UserProfileStore
 
     let onSubmit: (CommunityItem, [UIImage]) -> Void
 
@@ -25,6 +24,8 @@ struct CommunityAlertFormView: View {
     @State private var location = ""
     @State private var date = Date()
     @State private var contact = ""
+    @State private var shareContact = false
+    @State private var shareLocation = false
 
     @State private var photoSelections: [PhotosPickerItem] = []
     @State private var images: [UIImage] = []
@@ -118,10 +119,10 @@ struct CommunityAlertFormView: View {
                 Text("Localização e data")
                     .font(.headline)
 
-                field(
-                    "Localização",
-                    text: $location
-                )
+                Toggle("Partilhar zona aproximada", isOn: $shareLocation)
+                if shareLocation {
+                    field("Bairro, freguesia ou espaço público", text: $location)
+                }
 
                 DatePicker(
                     alertType == .lost
@@ -143,14 +144,13 @@ struct CommunityAlertFormView: View {
 
             VStack(alignment: .leading, spacing: 10) {
 
-                Text("Contacto")
-                    .font(.headline)
-
-                field(
-                    "Telefone, email ou outro contacto",
-                    text: $contact
-                )
-                .keyboardType(.default)
+                Toggle("Partilhar contacto", isOn: $shareContact)
+                if shareContact {
+                    field("Contacto visível na Comunidade", text: $contact)
+                    Text("Partilha apenas um contacto que queiras tornar visível.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             // MARK: - Fotografias
@@ -188,18 +188,9 @@ struct CommunityAlertFormView: View {
     // MARK: - Validação
 
     private var isFormValid: Bool {
-
-        !petDescription.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        ).isEmpty
-        &&
-        !location.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        ).isEmpty
-        &&
-        !contact.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        ).isEmpty
+        !petDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            (!shareLocation || !location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) &&
+            (!shareContact || !contact.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     // MARK: - Campo
@@ -344,7 +335,7 @@ struct CommunityAlertFormView: View {
             type: .alert,
             category: .lostPets,
             authorId: user.uid,
-            authorName: currentUserName,
+            authorName: profile.displayName,
             content: petDescription.trimmingCharacters(
                 in: .whitespacesAndNewlines
             ),
@@ -353,9 +344,9 @@ struct CommunityAlertFormView: View {
             petType: petType,
             petDescription: petDescription,
             alertType: alertType,
-            location: location,
+            location: shareLocation ? location.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
             lastSeenDate: date,
-            contact: contact
+            contact: shareContact ? contact.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         )
 
         onSubmit(item, images)

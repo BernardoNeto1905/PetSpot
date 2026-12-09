@@ -110,6 +110,20 @@ struct MapServicesView: View {
                     .background(.ultraThinMaterial)
                     .cornerRadius(12)
                     .padding(.top, 150)
+            } else if viewModel.errorMessage != nil {
+                VStack(spacing: 8) {
+                    Label("Não foi possível carregar os serviços do mapa.", systemImage: "exclamationmark.triangle")
+                        .font(.subheadline)
+                    Button("Tentar novamente") {
+                        Task { await viewModel.retry() }
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .multilineTextAlignment(.center)
+                .padding()
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal)
+                .padding(.top, 150)
             }
 
             // Filtros e controlos superiores

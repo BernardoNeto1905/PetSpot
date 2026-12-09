@@ -6,21 +6,10 @@
 //
 
 import SwiftUI
-import SwiftData
-import FirebaseAuth
 
 struct AuthView: View {
-    @State private var isLoading = false
-    @Binding var isAuthenticated: Bool
-    
-    @Environment(\.modelContext) private var modelContext
-    
-    @AppStorage("currentUserID")
-    private var currentUserID = ""
-    
-    @AppStorage("currentUserName")
-    private var currentUserName = "Utilizador"
-    
+    @Binding var isLoading: Bool
+
     @State private var name = ""
     @State private var email = ""
     @State private var password = ""
@@ -75,14 +64,20 @@ struct AuthView: View {
                             inputField(
                                 icon: "person",
                                 placeholder: "Nome Completo",
-                                text: $name
+                                text: $name,
+                                contentType: .name,
+                                keyboardType: .default,
+                                capitalization: .words
                             )
                         }
                         
                         inputField(
                             icon: "envelope",
                             placeholder: "E-mail",
-                            text: $email
+                            text: $email,
+                            contentType: .username,
+                            keyboardType: .emailAddress,
+                            capitalization: .never
                         )
                         
                         HStack(spacing: 12) {
@@ -106,6 +101,8 @@ struct AuthView: View {
                             .textContentType(
                                 isSignUp ? .newPassword : .password
                             )
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
                             
                             Button {
                                 isPasswordVisible.toggle()
@@ -117,6 +114,7 @@ struct AuthView: View {
                                 )
                                 .foregroundStyle(.gray)
                             }
+                            .accessibilityLabel(isPasswordVisible ? "Ocultar palavra-passe" : "Mostrar palavra-passe")
                         }
                         .padding()
                         .background(fieldBorder)
@@ -142,6 +140,13 @@ struct AuthView: View {
                     }
                     .disabled(isLoading)
                     
+                    if !isSignUp {
+                        Button("Esqueci-me da palavra-passe") {
+                            Task { await resetPassword() }
+                        }
+                        .disabled(isLoading)
+                    }
+
                     HStack(spacing: 4) {
                         Text(
                             isSignUp
@@ -164,6 +169,7 @@ struct AuthView: View {
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(petSpotGreen)
                     }
+                    .disabled(isLoading)
                     
                     // Assinatura adicionada no final
                     Text("Obrigado Vitória Khorun pelas ideias!")
@@ -189,7 +195,10 @@ struct AuthView: View {
     private func inputField(
         icon: String,
         placeholder: String,
-        text: Binding<String>
+        text: Binding<String>,
+        contentType: UITextContentType,
+        keyboardType: UIKeyboardType,
+        capitalization: TextInputAutocapitalization
     ) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
@@ -197,6 +206,9 @@ struct AuthView: View {
                 .frame(width: 20)
             
             TextField(placeholder, text: text)
+                .textContentType(contentType)
+                .keyboardType(keyboardType)
+                .textInputAutocapitalization(capitalization)
                 .autocorrectionDisabled()
         }
         .padding()
@@ -207,34 +219,44 @@ struct AuthView: View {
     
     @MainActor
     private func handleAuthentication() async {
+        guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
         
         do {
-            let user: FirebaseAuth.User
-            
             if isSignUp {
-                user = try await FirebaseAuthService.register(
+                _ = try await FirebaseAuthService.register(
                     name: name,
                     email: email,
                     password: password
                 )
             } else {
-                user = try await FirebaseAuthService.login(
+                _ = try await FirebaseAuthService.login(
                     email: email,
                     password: password
                 )
             }
             
-            currentUserID = user.uid
-            currentUserName = user.displayName ?? "Utilizador"
-            
             password = ""
-            isAuthenticated = true
-            
         } catch {
             alertMessage = error.localizedDescription
             showAlert = true
         }
     }
+
+    @MainActor
+    private func resetPassword() async {
+        guard !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+
+        do {
+            try await FirebaseAuthService.sendPasswordReset(email: email)
+            alertMessage = "Se existir uma conta para este email, receberás uma ligação para repor a palavra-passe."
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+        showAlert = true
+    }
+
 }

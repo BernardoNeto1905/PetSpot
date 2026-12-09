@@ -35,7 +35,7 @@ struct CommunityPostCardView: View {
         VStack(alignment: .leading, spacing: 14) {
 
             NavigationLink {
-                CommunityPostDetailView(item: item)
+                CommunityItemDetailView(item: item)
             } label: {
 
                 VStack(alignment: .leading, spacing: 14) {

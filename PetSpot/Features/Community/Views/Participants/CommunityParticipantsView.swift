@@ -10,6 +10,12 @@ import FirebaseAuth
 import FirebaseFirestore
 
 struct CommunityParticipantsView: View {
+    @EnvironmentObject private var moderation: CommunityModeration
+
+    private var visibleParticipants: [CommunityParticipant] {
+        participants.filter { !moderation.isBlocked($0.authorId) }
+    }
+
 
     let item: CommunityItem
 
@@ -27,11 +33,11 @@ struct CommunityParticipantsView: View {
     }
 
     private var confirmedParticipants: [CommunityParticipant] {
-        participants.filter { $0.status == .confirmed }
+        visibleParticipants.filter { $0.status == .confirmed }
     }
 
     private var maybeParticipants: [CommunityParticipant] {
-        participants.filter { $0.status == .maybe }
+        visibleParticipants.filter { $0.status == .maybe }
     }
 
     private var currentUserParticipation: CommunityParticipant? {
@@ -258,7 +264,7 @@ struct CommunityParticipantsView: View {
                 ProgressView("A carregar participantes...")
                     .frame(maxWidth: .infinity)
 
-            } else if participants.isEmpty {
+            } else if visibleParticipants.isEmpty {
 
                 ContentUnavailableView(
                     "Sem participantes",

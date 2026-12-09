@@ -47,7 +47,7 @@ enum CommunityCommentService {
         let parentDocument = itemDocument(itemID: itemID)
         let parentSnapshot = try await parentDocument.getDocument()
 
-        guard let parentData = parentSnapshot.data() else {
+        guard let parentData = parentSnapshot.data(), parentData["isDeleting"] as? Bool != true else {
             throw CommunityCommentServiceError.itemNotFound
         }
 
@@ -75,7 +75,7 @@ enum CommunityCommentService {
         )
 
         batch.updateData(
-            ["commentsCount": FieldValue.increment(Int64(1))],
+            ["commentsCount": FieldValue.increment(Int64(1)), "lastCommentMutation": commentDocument.documentID],
             forDocument: parentDocument
         )
 
@@ -148,7 +148,7 @@ enum CommunityCommentService {
         // Confirmar que a publicação existe.
         let parentSnapshot = try await parentDocument.getDocument()
 
-        guard parentSnapshot.exists else {
+        guard parentSnapshot.exists, parentSnapshot.get("isDeleting") as? Bool != true else {
             throw CommunityCommentServiceError.itemNotFound
         }
 
@@ -172,7 +172,7 @@ enum CommunityCommentService {
         batch.deleteDocument(commentDocument)
 
         batch.updateData(
-            ["commentsCount": FieldValue.increment(Int64(-1))],
+            ["commentsCount": FieldValue.increment(Int64(-1)), "lastCommentMutation": commentID],
             forDocument: parentDocument
         )
 

@@ -15,15 +15,18 @@ enum ReminderService {
 
     // MARK: - Notificações locais
 
-    private static func notificationID(for reminderID: String) -> String {
-        "petspot_reminder_\(reminderID)"
+    private static func notificationID(for reminderID: String, uid: String) -> String {
+        LocalNotificationService.reminderPrefix(for: uid) + reminderID
     }
 
     private static func syncLocalNotification(
-        for reminder: Reminder
+        for reminder: Reminder,
+        uid: String,
+        requestPermission: Bool = true
     ) async {
+        guard Auth.auth().currentUser?.uid == uid else { return }
         let service = LocalNotificationService.shared
-        let notificationID = notificationID(for: reminder.id)
+        let notificationID = notificationID(for: reminder.id, uid: uid)
 
         // Se estiver concluído ou a data já tiver passado,
         // não deve existir uma notificação pendente.
@@ -35,6 +38,7 @@ enum ReminderService {
         let status = await service.checkPermission()
 
         if status == .notDetermined {
+            guard requestPermission else { return }
             let granted = (try? await service.requestPermission()) ?? false
 
             guard granted else {
@@ -62,6 +66,7 @@ enum ReminderService {
             body = "Está na hora do teu lembrete no PetSpot."
         }
 
+        guard Auth.auth().currentUser?.uid == uid else { return }
         do {
             try await service.scheduleNotification(
                 id: notificationID,
@@ -69,6 +74,9 @@ enum ReminderService {
                 body: body,
                 date: reminder.date
             )
+            if Auth.auth().currentUser?.uid != uid {
+                service.cancelNotification(id: notificationID)
+            }
         } catch {
             // Uma falha na notificação não deve impedir
             // que o lembrete seja guardado no Firebase.
@@ -76,10 +84,11 @@ enum ReminderService {
     }
 
     private static func cancelLocalNotification(
-        reminderID: String
+        reminderID: String,
+        uid: String
     ) {
         LocalNotificationService.shared.cancelNotification(
-            id: notificationID(for: reminderID)
+            id: notificationID(for: reminderID, uid: uid)
         )
     }
 
@@ -117,6 +126,7 @@ enum ReminderService {
         }
 
         let collection = try remindersCollection()
+        let uid = try ownerID(of: collection)
         let document = collection.document()
 
         let reminder = Reminder(
@@ -139,12 +149,12 @@ enum ReminderService {
             "isCompleted": reminder.isCompleted,
             "category": reminder.category,
             "syncWithiOSReminders": reminder.syncWithiOSReminders,
-            "iosReminderIdentifier": reminder.iosReminderIdentifier as Any? ?? NSNull(),
-            "petID": reminder.petID as Any? ?? NSNull(),
+            "iosReminderIdentifier": (reminder.iosReminderIdentifier as Any?) ?? NSNull(),
+            "petID": reminder.petID.map { $0 as Any } ?? NSNull(),
             "createdAt": FieldValue.serverTimestamp()
         ])
 
-        await syncLocalNotification(for: reminder)
+        await syncLocalNotification(for: reminder, uid: uid)
 
         return reminder
     }
@@ -165,9 +175,10 @@ enum ReminderService {
     }
 
     private static func fetchReminder(
-        id: String
+        id: String,
+        in collection: CollectionReference
     ) async throws -> Reminder? {
-        let document = try await remindersCollection()
+        let document = try await collection
             .document(id)
             .getDocument()
 
@@ -176,6 +187,23 @@ enum ReminderService {
         }
 
         return makeReminder(id: document.documentID, data: data)
+    }
+
+    static func restoreLocalNotifications(for uid: String) async {
+        await LocalNotificationService.shared.cancelLegacyReminders()
+        guard !Task.isCancelled, Auth.auth().currentUser?.uid == uid,
+              let reminders = try? await fetchReminders() else { return }
+        for reminder in reminders where !reminder.isCompleted && reminder.date > Date() {
+            if Task.isCancelled { return }
+            await syncLocalNotification(for: reminder, uid: uid, requestPermission: false)
+        }
+    }
+
+    private static func ownerID(of collection: CollectionReference) throws -> String {
+        guard let uid = collection.parent?.documentID else {
+            throw ReminderServiceError.notAuthenticated
+        }
+        return uid
     }
 
     private static func makeReminder(
@@ -206,7 +234,9 @@ enum ReminderService {
     // MARK: - Atualizar lembrete
 
     static func updateReminder(_ reminder: Reminder) async throws {
-        try await remindersCollection()
+        let collection = try remindersCollection()
+        let uid = try ownerID(of: collection)
+        try await collection
             .document(reminder.id)
             .updateData([
                 "title": reminder.title,
@@ -215,11 +245,11 @@ enum ReminderService {
                 "isCompleted": reminder.isCompleted,
                 "category": reminder.category,
                 "syncWithiOSReminders": reminder.syncWithiOSReminders,
-                "iosReminderIdentifier": reminder.iosReminderIdentifier as Any? ?? NSNull(),
-                "petID": reminder.petID as Any? ?? NSNull()
+                "iosReminderIdentifier": (reminder.iosReminderIdentifier as Any?) ?? NSNull(),
+                "petID": reminder.petID.map { $0 as Any } ?? NSNull()
             ])
 
-        await syncLocalNotification(for: reminder)
+        await syncLocalNotification(for: reminder, uid: uid)
     }
 
     // MARK: - Concluir / reabrir lembrete
@@ -228,17 +258,18 @@ enum ReminderService {
         reminderID: String,
         isCompleted: Bool
     ) async throws {
-
-        try await remindersCollection()
+        let collection = try remindersCollection()
+        let uid = try ownerID(of: collection)
+        try await collection
             .document(reminderID)
             .updateData([
                 "isCompleted": isCompleted
             ])
 
         if isCompleted {
-            cancelLocalNotification(reminderID: reminderID)
-        } else if let reminder = try await fetchReminder(id: reminderID) {
-            await syncLocalNotification(for: reminder)
+            cancelLocalNotification(reminderID: reminderID, uid: uid)
+        } else if let reminder = try await fetchReminder(id: reminderID, in: collection) {
+            await syncLocalNotification(for: reminder, uid: uid)
         }
     }
 
@@ -259,6 +290,8 @@ enum ReminderService {
     // MARK: - Apagar lembrete
 
     static func deleteReminder(_ reminder: Reminder) async throws {
+        let collection = try remindersCollection()
+        let uid = try ownerID(of: collection)
 
         // Eliminar primeiro da app Lembretes da Apple, se estiver sincronizado.
         if reminder.syncWithiOSReminders,
@@ -270,12 +303,10 @@ enum ReminderService {
         }
 
         // Eliminar do Firestore.
-        try await remindersCollection()
-            .document(reminder.id)
-            .delete()
+        try await collection.document(reminder.id).delete()
 
         // Cancelar a notificação local.
-        cancelLocalNotification(reminderID: reminder.id)
+        cancelLocalNotification(reminderID: reminder.id, uid: uid)
     }
 }
 

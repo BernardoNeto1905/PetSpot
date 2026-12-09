@@ -6,36 +6,45 @@
 //
 
 import Foundation
-import SwiftData
+import FirebaseFirestore
 
-@Model
-final class User {
-    @Attribute(.unique) var id: String
-    @Attribute(.unique) var email: String
+struct FirestoreUser: Codable, Identifiable {
+    @DocumentID var id: String?
 
     var name: String
-    var profileImageName: String?
-    var createAt: Date
+    var email: String
+    var phoneNumber: String?
+    var profilePhotoBase64: String?
+    var createdAt: Date?
 
-    var passwordHash: String
-    var passwordSalt: String
+    static func document(for uid: String) -> DocumentReference {
+        Firestore.firestore().collection("users").document(uid)
+    }
 
-    init(
-        id: String = UUID().uuidString,
-        name: String,
-        email: String,
-        profileImageName: String? = nil,
-        createAt: Date = .now,
-        passwordHash: String,
-        passwordSalt: String
-    ) {
-        self.id = id
-        self.name = name
-        self.email = email
-        self.profileImageName = profileImageName
-        self.createAt = createAt
-        self.passwordHash = passwordHash
-        self.passwordSalt = passwordSalt
+    static func ensureProfile(uid: String, name: String, email: String) async throws {
+        let document = document(for: uid)
+        _ = try await Firestore.firestore().runTransaction { transaction, errorPointer -> Any? in
+            do {
+                let existing = try transaction.getDocument(document).data() ?? [:]
+                var fields: [String: Any] = [:]
+                let existingName = existing["name"] as? String ?? ""
+
+                if existingName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    fields["name"] = name
+                }
+                if existing["email"] as? String != email {
+                    fields["email"] = email
+                }
+                if !(existing["createdAt"] is Timestamp) {
+                    fields["createdAt"] = FieldValue.serverTimestamp()
+                }
+                if !fields.isEmpty {
+                    transaction.setData(fields, forDocument: document, merge: true)
+                }
+            } catch {
+                errorPointer?.pointee = error as NSError
+            }
+            return nil
+        }
     }
 }
-

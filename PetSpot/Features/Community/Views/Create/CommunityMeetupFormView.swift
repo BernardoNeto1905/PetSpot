@@ -11,14 +11,14 @@ import FirebaseAuth
 
 struct CommunityMeetupFormView: View {
 
-    @AppStorage("currentUserName")
-    private var currentUserName = "Utilizador"
+    @EnvironmentObject private var profile: UserProfileStore
 
     let onSubmit: (CommunityItem, [UIImage]) -> Void
 
     @State private var title = ""
     @State private var content = ""
     @State private var location = ""
+    @State private var shareLocation = false
 
     @State private var meetupDate = Calendar.current.date(
         byAdding: .day,
@@ -87,13 +87,10 @@ struct CommunityMeetupFormView: View {
 
             VStack(alignment: .leading, spacing: 10) {
 
-                Text("Localização")
-                    .font(.headline)
-
-                field(
-                    "Onde vai decorrer o encontro?",
-                    text: $location
-                )
+                Toggle("Partilhar local do encontro", isOn: $shareLocation)
+                if shareLocation {
+                    field("Parque, praça ou outro espaço público", text: $location)
+                }
             }
 
             // MARK: - Data
@@ -208,9 +205,7 @@ struct CommunityMeetupFormView: View {
             in: .whitespacesAndNewlines
         ).isEmpty
         &&
-        !location.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        ).isEmpty
+        (!shareLocation || !location.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         &&
         !acceptedSpecies.isEmpty
         &&
@@ -428,7 +423,7 @@ struct CommunityMeetupFormView: View {
             type: .meetup,
             category: .meetups,
             authorId: user.uid,
-            authorName: currentUserName,
+            authorName: profile.displayName,
             content: content.trimmingCharacters(
                 in: .whitespacesAndNewlines
             ),
@@ -436,9 +431,7 @@ struct CommunityMeetupFormView: View {
                 in: .whitespacesAndNewlines
             ),
             imageURLs: [],
-            location: location.trimmingCharacters(
-                in: .whitespacesAndNewlines
-            ),
+            location: shareLocation ? location.trimmingCharacters(in: .whitespacesAndNewlines) : nil,
             meetupDate: meetupDate,
             acceptedSpecies: Array(acceptedSpecies),
             maxParticipants: limit

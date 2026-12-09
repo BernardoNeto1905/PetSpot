@@ -12,8 +12,7 @@ import FirebaseFirestore
 enum CommunityStorageError: LocalizedError {
     case invalidImage
     case imageTooLarge
-    case uploadFailed
-    case deleteFailed
+    case tooManyImages
 
     var errorDescription: String? {
         switch self {
@@ -21,10 +20,8 @@ enum CommunityStorageError: LocalizedError {
             return "Não foi possível processar uma das fotografias."
         case .imageTooLarge:
             return "A fotografia continua demasiado grande após a compressão."
-        case .uploadFailed:
-            return "Não foi possível guardar a fotografia."
-        case .deleteFailed:
-            return "Não foi possível eliminar a fotografia."
+        case .tooManyImages:
+            return "Podes partilhar até cinco fotografias."
         }
     }
 }
@@ -61,7 +58,9 @@ final class CommunityStorageService {
             height: originalSize.height * scale
         )
 
-        let renderer = UIGraphicsImageRenderer(size: newSize)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: newSize, format: format)
 
         let resizedImage = renderer.image { _ in
             image.draw(in: CGRect(origin: .zero, size: newSize))
@@ -82,96 +81,35 @@ final class CommunityStorageService {
         throw CommunityStorageError.imageTooLarge
     }
 
-    // MARK: - Guardar uma fotografia
-
-    func uploadImage(
-        _ image: UIImage,
-        userID: String,
-        itemID: String
-    ) async throws -> String {
-
-        let imageData = try prepareImage(image)
-
-        let document = db.collection(collectionName).document()
-
-        let imageDocument: [String: Any] = [
-            "imageData": imageData,
-            "userID": userID,
-            "itemID": itemID,
-            "contentType": "image/jpeg",
-            "createdAt": FieldValue.serverTimestamp()
-        ]
-
-        try await withCheckedThrowingContinuation {
-            (continuation: CheckedContinuation<Void, Error>) in
-
-            document.setData(imageDocument) { error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: ())
-                }
-            }
-        }
-
-        return document.documentID
-    }
-
-    // MARK: - Guardar várias fotografias
-
-    func uploadImages(
-        _ images: [UIImage],
-        userID: String,
-        itemID: String
-    ) async throws -> [String] {
-
-        var uploadedImageIDs: [String] = []
-
-        do {
-            for image in images {
-                let imageID = try await uploadImage(
-                    image,
-                    userID: userID,
-                    itemID: itemID
-                )
-
-                uploadedImageIDs.append(imageID)
-            }
-
-            return uploadedImageIDs
-
-        } catch {
-            // Evita deixar imagens parcialmente carregadas
-            try? await deleteImages(at: uploadedImageIDs)
-            throw error
+    func stageImages(_ images: [UIImage], for publication: DocumentReference, uid: String, in batch: WriteBatch) throws -> [String] {
+        guard images.count <= 5 else { throw CommunityStorageError.tooManyImages }
+        return try images.map { image in
+            let reference = db.collection(collectionName).document()
+            let data = try prepareImage(image)
+            batch.setData([
+                "imageData": data,
+                "userID": uid,
+                "itemID": publication.documentID,
+                "contentType": "image/jpeg",
+                "createdAt": FieldValue.serverTimestamp()
+            ], forDocument: reference)
+            return reference.documentID
         }
     }
 
-    // MARK: - Eliminar uma fotografia
+    func deleteImages(for itemID: String, uid: String, legacyIDs: [String]) async throws {
+        let collection = db.collection(collectionName)
+        try await FirestoreDeletion.removeDocuments(matching: collection
+            .whereField("userID", isEqualTo: uid)
+            .whereField("itemID", isEqualTo: itemID))
 
-    func deleteImage(at imageID: String) async throws {
-
-        let document = db.collection(collectionName).document(imageID)
-
-        try await withCheckedThrowingContinuation {
-            (continuation: CheckedContinuation<Void, Error>) in
-
-            document.delete { error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else {
-                    continuation.resume(returning: ())
-                }
+        // Versões anteriores gravavam o ID do rascunho na fotografia.
+        for id in Set(legacyIDs) where !id.isEmpty && !id.contains("/") {
+            let reference = collection.document(id)
+            let snapshot = try await reference.getDocument(source: .server)
+            if snapshot.get("userID") as? String == uid {
+                try await reference.delete()
             }
-        }
-    }
-
-    // MARK: - Eliminar várias fotografias
-
-    func deleteImages(at imageIDs: [String]) async throws {
-
-        for imageID in imageIDs {
-            try await deleteImage(at: imageID)
         }
     }
 }

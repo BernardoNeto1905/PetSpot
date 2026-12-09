@@ -59,6 +59,15 @@ struct CommunityMeetupDetailView: View {
 
                 participantsSection
 
+                NavigationLink {
+                    MeetupChatView(item: item)
+                } label: {
+                    Label("Conversa do encontro", systemImage: "bubble.left.and.bubble.right.fill")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.green)
+
                 if !photos.isEmpty {
                     imageSection
                 }

@@ -17,11 +17,13 @@ class MapViewModel: ObservableObject {
 
     private let osmService = OSMService()
 
+    private var lastAttemptedCoordinate: CLLocationCoordinate2D?
     private var lastRequestedCoordinate: CLLocationCoordinate2D?
 
     func loadPetSpots(
         latitude: Double,
-        longitude: Double
+        longitude: Double,
+        force: Bool = false
     ) async {
 
         // Evitar pedidos simultâneos
@@ -35,7 +37,7 @@ class MapViewModel: ObservableObject {
         )
 
         // Evitar consultas repetidas para a mesma localização
-        if let last = lastRequestedCoordinate {
+        if !force, errorMessage == nil, let last = lastRequestedCoordinate {
 
             let oldLocation = CLLocation(
                 latitude: last.latitude,
@@ -53,6 +55,7 @@ class MapViewModel: ObservableObject {
             }
         }
 
+        lastAttemptedCoordinate = coordinate
         isLoading = true
         errorMessage = nil
 
@@ -85,4 +88,10 @@ class MapViewModel: ObservableObject {
             )
         }
     }
+
+    func retry() async {
+        guard let coordinate = lastAttemptedCoordinate else { return }
+        await loadPetSpots(latitude: coordinate.latitude, longitude: coordinate.longitude, force: true)
+    }
+
 }
