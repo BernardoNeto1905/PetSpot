@@ -14,7 +14,7 @@ struct ContentView: View {
     var spots: [PetSpotElement]
 
     @Binding var selectedSpot: PetSpotElement?
-    @Binding var centerTrigger: Bool
+    let mapScope: Namespace.ID
 
     @State private var cameraPosition: MapCameraPosition = .userLocation(
         fallback: .region(
@@ -33,7 +33,7 @@ struct ContentView: View {
 
     var body: some View {
 
-        Map(position: $cameraPosition) {
+        Map(position: $cameraPosition, scope: mapScope) {
 
             UserAnnotation()
 
@@ -73,10 +73,7 @@ struct ContentView: View {
                 }
             }
         }
-        .mapControls {
-            MapUserLocationButton()
-        }
-        .mapControlVisibility(.visible)
+        .mapControls { }
     }
 
     private func iconForCategory(_ category: String) -> String {

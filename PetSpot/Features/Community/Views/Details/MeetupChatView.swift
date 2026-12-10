@@ -120,20 +120,16 @@ struct MeetupChatView: View {
     }
 
     private var composer: some View {
-        VStack {
-            if let sendError { Text(sendError).font(.caption).foregroundStyle(.red) }
-            HStack(alignment: .bottom) {
-                TextField("Mensagem", text: $draft, axis: .vertical)
-                    .lineLimit(1...5).textFieldStyle(.roundedBorder)
-                    .disabled(sending)
-                Button { Task { await send() } } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.title)
-                }
-                .accessibilityLabel("Enviar mensagem")
-                .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || draft.unicodeScalars.count > 2000)
+        VStack(spacing: 0) {
+            if let sendError {
+                Text(sendError).font(.caption).foregroundStyle(.red)
             }
-            if draft.unicodeScalars.count > 2000 { Text("O limite é de 2000 caracteres.").font(.caption) }
-        }.padding(10).background(.bar)
+            CommunityMessageComposer(text: $draft, placeholder: "Escreve uma mensagem…",
+                                     sendLabel: "Enviar mensagem", isSending: sending, limit: 2000) {
+                Task { await send() }
+            }
+        }
+        .background(.bar)
     }
 
     private func listen() {

@@ -32,12 +32,6 @@ struct CommunityCommentsView: View {
         Auth.auth().currentUser?.uid ?? ""
     }
 
-    private var canSendComment: Bool {
-        !commentText.trimmingCharacters(
-            in: .whitespacesAndNewlines
-        ).isEmpty && !isSending
-    }
-
     var body: some View {
         VStack(spacing: 0) {
 
@@ -130,35 +124,9 @@ struct CommunityCommentsView: View {
     // MARK: - Campo de comentário
 
     private var commentInputSection: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-
-            TextField(
-                "Escreve um comentário...",
-                text: $commentText,
-                axis: .vertical
-            )
-            .lineLimit(1...4)
-            .textFieldStyle(.roundedBorder)
-            .disabled(isSending)
-
-            Button {
-                sendComment()
-            } label: {
-                if isSending {
-                    ProgressView()
-                        .frame(width: 36, height: 36)
-                } else {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 32))
-                        .foregroundStyle(
-                            canSendComment ? .green : .gray
-                        )
-                }
-            }
-            .disabled(!canSendComment)
-        }
-        .padding()
-        .background(.background)
+        CommunityMessageComposer(text: $commentText, placeholder: "Escreve um comentário…",
+                                 sendLabel: "Enviar comentário", isSending: isSending,
+                                 onSend: sendComment)
     }
 
     // MARK: - Listener

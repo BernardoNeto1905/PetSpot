@@ -36,7 +36,7 @@ struct AuthView: View {
                             .font(.system(size: 32))
                             .foregroundStyle(petSpotGreen)
                         
-                        Text("VitóriaAnimals")
+                        Text("PetSpot")
                             .font(.system(size: 28, weight: .bold))
                             .foregroundStyle(petSpotGreen)
                     }
@@ -172,10 +172,11 @@ struct AuthView: View {
                     .disabled(isLoading)
                     
                     // Assinatura adicionada no final
-                    Text("Obrigado Vitória Khorun pelas ideias!")
+                    /*Text("Obrigado Vitória Khorun pelas ideias!")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .padding(.top, 10)
+                     */
                 }
                 .padding(.horizontal, 24)
             }

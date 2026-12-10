@@ -17,7 +17,8 @@ struct MapServicesView: View {
     @State private var viewMode: ViewMode = .map
     @State private var selectedFilter: ServiceFilter = .all
     @State private var selectedSpot: PetSpotElement? = nil
-    @State private var centerTrigger = false
+    @Namespace private var mapScope
+    @GestureState private var cardOffset: CGFloat = 0
     @State private var showingDirections = false
 
     enum ViewMode {
@@ -87,7 +88,7 @@ struct MapServicesView: View {
                         viewModel: viewModel,
                         spots: filteredSpots,
                         selectedSpot: $selectedSpot,
-                        centerTrigger: $centerTrigger
+                        mapScope: mapScope
                     )
                     .ignoresSafeArea()
 
@@ -150,11 +151,21 @@ struct MapServicesView: View {
 
             // Cartão de detalhes do serviço
 
-            VStack {
-                Spacer()
-                spotDetailCardView
+            if viewMode == .map {
+                VStack(alignment: .trailing, spacing: 8) {
+                    Spacer()
+                    MapUserLocationButton(scope: mapScope)
+                        .mapControlVisibility(.visible)
+                        .accessibilityLabel("Centrar na minha localização")
+                        .padding(.trailing, 16)
+                    spotDetailCardView
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.bottom, selectedSpot == nil ? 8 : 0)
             }
         }
+
+        .mapScope(mapScope)
 
         // Menu de navegação
 
@@ -321,6 +332,12 @@ struct MapServicesView: View {
         .padding(.horizontal, 16)
     }
 
+    private func dismissCard() {
+        withAnimation(.snappy) {
+            selectedSpot = nil
+        }
+    }
+
     // MARK: - Cartão de detalhes
 
     @ViewBuilder
@@ -330,10 +347,17 @@ struct MapServicesView: View {
 
             VStack(alignment: .leading, spacing: 12) {
 
-                Capsule()
-                    .fill(Color.secondary.opacity(0.3))
-                    .frame(width: 36, height: 4)
-                    .frame(maxWidth: .infinity, alignment: .center)
+                Button {
+                    dismissCard()
+                } label: {
+                    Capsule()
+                        .fill(Color.secondary.opacity(0.45))
+                        .frame(width: 36, height: 5)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Baixar painel")
 
                 HStack(alignment: .top) {
 
@@ -406,7 +430,8 @@ struct MapServicesView: View {
                     }
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 16)
             .background(Color(.systemBackground))
             .clipShape(
                 UnevenRoundedRectangle(
@@ -421,6 +446,21 @@ struct MapServicesView: View {
                 radius: 15,
                 x: 0,
                 y: -5
+            )
+            .offset(y: cardOffset)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12)
+                    .updating($cardOffset) { value, offset, _ in
+                        if value.translation.height > abs(value.translation.width) {
+                            offset = value.translation.height
+                        }
+                    }
+                    .onEnded { value in
+                        if value.translation.height > abs(value.translation.width),
+                           value.predictedEndTranslation.height > 55 {
+                            dismissCard()
+                        }
+                    }
             )
             .transition(.move(edge: .bottom))
             .animation(.spring(), value: selectedSpot != nil)
